@@ -1,0 +1,48 @@
+{
+  "seats": ["opencode", "kilo", "omp", "cline", "pi"],
+  "groups": {
+    "agent-auto": {
+      "routing": "order",
+      "members": ["kilo", "opencode", "omp", "cline", "pi"],
+      "rules": []
+    },
+    "agent-code": {
+      "routing": "order",
+      "members": ["kilo", "opencode", "cline"],
+      "rules": [
+        { "intent": ["重构", "refactor"], "use": "kilo" },
+        { "intent": ["代码审查", "review"], "use": "cline" }
+      ]
+    },
+    "agent-page": {
+      "routing": "order",
+      "members": ["opencode", "cline"],
+      "rules": [
+        { "intent": ["页面", "page", "ui", "前端", "截图"], "use": "opencode" }
+      ]
+    },
+    "agent-quick": {
+      "routing": "order",
+      "members": ["pi", "omp"],
+      "rules": [
+        { "intent": ["快", "quick", "摘要", "总结"], "use": "pi" }
+      ]
+    },
+    "agent-all": {
+      "routing": "tuple",
+      "members": ["agent-code", "agent-page", "agent-quick", "agent-auto"],
+      "rules": [
+        { "intent": ["代码", "code", "修复", "bug", "debug", "重构", "refactor"], "use": "agent-code" },
+        { "intent": ["页面", "page", "ui", "前端", "截图"], "use": "agent-page" },
+        { "intent": ["快", "quick", "摘要", "总结"], "use": "agent-quick" },
+        { "intent": ["默认", "general"], "use": "agent-auto" }
+      ]
+    }
+  },
+  "applied": {
+    "default": "agent-auto",
+    "code": "agent-code",
+    "page": "agent-page",
+    "quick": "agent-quick"
+  }
+}

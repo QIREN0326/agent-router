@@ -22,6 +22,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Board } from './core/board.mjs';
 import { startRpcServer } from './core/rpc.mjs';
 import { Scheduler } from './core/scheduler.mjs';
+import { backendMode, openPgBackend } from './core/backend.mjs';
+import { ensureDispatchTicket, attachEventPersistence } from './core/scheduler-pg.mjs';
+import { recoverInterrupted } from './core/main-agent-loop.mjs';
+import { createL2Wireup } from './core/l2-wireup.mjs';
 import { Workspace } from './core/workspace.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { runClaude } from './lib/claude.mjs';
@@ -30,6 +34,9 @@ import { runDevin } from './lib/devin.mjs';
 import { runCodex } from './lib/codex.mjs';
 import { runOpencode } from './lib/opencode.mjs';
 import { runAntigravity } from './lib/antigravity.mjs';
+import { runHerdr, admitHerdrTask } from './lib/herdr.mjs';
+import { runCindy } from './lib/cindy.mjs';
+import { releasePaneLease } from './core/pane-lease.mjs';
 import { boardMcpEntry, setBoardEndpoint } from './lib/spawn-util.mjs';
 import { MainSession } from './lib/claude-main.mjs';
 import { OneShotMainSession } from './lib/oneshot-main.mjs';
@@ -110,7 +117,11 @@ const RUNNERS = {
   devin: { run: opts => runDevin({ ...opts, boardMcp: boardMcpEntry({ agentName: opts.agentName }) }), label: 'Devin', resumable: false },
   codex: { run: runCodex, label: 'Codex CLI', resumable: true },
   opencode: { run: runOpencode, label: 'OpenCode', resumable: true },
-  antigravity: { run: runAntigravity, label: 'Antigravity', resumable: false }
+  antigravity: { run: runAntigravity, label: 'Antigravity', resumable: false },
+  // B-P0a：herdr 席位。Router 持 pane 租约 + 单写者门，派发后只认磁盘结果文件首行 verdict。
+  herdr: { run: opts => runHerdr({ ...opts, herdrExe: CFG.herdr?.exe }), label: 'herdr', resumable: false },
+  // B-P1b：cindy-headless 席位（一次性、不可恢复；结果唯一真源 <outDir>/result.json）
+  cindy: { run: opts => runCindy({ ...opts, bin: CFG.cindy?.bin, profile: CFG.cindy?.profile, node: CFG.cindy?.node }), label: 'cindy-headless', resumable: false }
 };
 // 测试钩子：AGENT_ROUTER_TEST_AGENTS 指向一个模块，用假的子代理 runner / 主代理会话替换真实 CLI（见 core/test-fake-agents.mjs）
 let TestMainSession = null;
@@ -163,6 +174,15 @@ const oneLine = (s, n = 160) => String(s ?? '').replace(/\s+/g, ' ').trim().slic
 
 // ---------- 运行状态 ----------
 const board = new Board(path.join(runDir, 'board.json'));
+// R-01 后端门：默认 pg（新 ticket/事件/Span 落 PG）；memory = 逃生门（与切换前一致）
+let BACKEND_MODE;
+try { BACKEND_MODE = backendMode(); }
+catch (e) { console.error(`\n[router] ${e.message}\n`); process.exit(1); }
+let pgBoard = null;
+if (BACKEND_MODE === 'pg') {
+  try { pgBoard = await openPgBackend(); }
+  catch (e) { console.error(`\n[router] ${e.message}\n`); process.exit(1); }
+}
 let collab = args.collab; // 协作模式（运行中可经 commands 通道 set_mode 即时切换）；rpcCtx.mode 是它的 getter
 let mainSession = null;
 let shuttingDown = false;
@@ -190,7 +210,7 @@ function pushEvent(text) {
 }
 
 // ---------- 子代理执行 ----------
-async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resumeSessionId }) {
+async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resumeSessionId, resultFile = null, pane = null, lease = null }) {
   const name = `${taskRef.replace(/[^\w.-]/g, '_')}-${agentName}`;
   const thread = createThreadWriter(path.join(runDir, 'threads', `${name}.jsonl`));
   thread.add('user', { text: prompt });
@@ -201,7 +221,8 @@ async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resum
       prompt, cwd, agentName, roster: ROSTER, dataFile: board.file, logDir: runDir,
       timeoutMs: args.timeout > 0 ? args.timeout * 1000 : 0,
       onText: t => { textOut += t; },
-      onChild, threadPath: thread.path, resumeSessionId
+      onChild, threadPath: thread.path, resumeSessionId,
+      resultFile, pane, lease, ticket: taskRef
     });
     fs.writeFileSync(path.join(logDir, `${name}.log`), textOut || '(无文本输出)', 'utf8');
     log(C.dim(`[${stamp()}] ■ ${taskRef} (${agentName}) 会话结束，用时 ${Math.round((Date.now() - started) / 1000)}s`));
@@ -213,8 +234,34 @@ async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resum
   }
 }
 
+/** 派发准入（B-P0a）：herdr 任务在准备工作区/派发前先过单写者门并拿 pane 租约。
+ *  失败 = 任务立即 failed，且不触碰 pane（不写 prompt、不建 worktree）。 */
+async function runTask(task, agentName, ctx) {
+  let admission = null;
+  if (agentName === 'herdr') {
+    admission = await admitHerdrTask({
+      target: CFG.herdr?.pane || process.env.ROUTER_HERDR_PANE || CFG.herdr?.paneHint || 'herdr',
+      allowFocused: CFG.herdr?.allowFocused === true || process.env.ROUTER_HERDR_ALLOW_FOCUSED === '1',
+      ticket: task.id,
+      herdrExe: CFG.herdr?.exe,
+      cwd: args.repo
+    });
+    if (!admission.ok) {
+      board.updateTask(task.id, { status: 'failed', result: `dispatch blocked (herdr admission): ${admission.error}`, followup: null });
+      pushEvent(`[事件] 任务 ${task.id}「${task.title}」（herdr）被单写者门拒收：${admission.error}`);
+      return;
+    }
+    log(C.dim(`[${stamp()}] ⛨ ${task.id} herdr 准入通过：pane=${admission.pane.paneId}（ticket 租约已取）`));
+  }
+  try {
+    return await runTaskInner(task, agentName, ctx, admission);
+  } finally {
+    if (admission?.lease) releasePaneLease(admission.lease);
+  }
+}
+
 /** 执行一个任务（或一次续派）：准备工作区 → 跑会话 → 收割 → 通知主代理 */
-async function runTask(task, agentName, { followup, round, handle }) {
+async function runTaskInner(task, agentName, { followup, round, handle }, admission = null) {
   let env;
   try { env = workspace.prepare(task, { round }); }
   catch (e) {
@@ -230,7 +277,32 @@ async function runTask(task, agentName, { followup, round, handle }) {
       ? subagentResumePrompt({ task, message: followup.message })
       : subagentFollowupPrompt({ task, agentName, workspace: env.cwd, message: followup.message, previousResult: followup.previousResult, isGit: workspace.git, mode: collab });
   log(C.dim(`[${stamp()}] ▶ ${task.id}「${task.title}」→ ${agentName}${followup ? `（续派 #${round}${resume ? ' · resume' : ''}）` : ''}${env.iso ? ` · worktree ${path.basename(env.wtDir)}` : ''}`));
-  const res = await runAgentSession({ agentName, prompt, cwd: env.cwd, taskRef: task.id, onChild: child => handle.attach(child), resumeSessionId: resume ? task.last_session_id : null });
+  const l2ctx = l2 ? await l2.begin({ task, agentName, round, prompt }) : null;
+  if (l2ctx) log(C.dim(`[l2] ${l2ctx.runId} intent=${l2ctx.intent} arm=${l2ctx.arm}${l2ctx.applied ? '' : '（未校准臂，仅建议）'}`));
+  if (pgBoard) {
+    const dispatched = await ensureDispatchTicket(pgBoard, {
+      task, round, input: prompt, inputRef: `task:${task.id}:r${round}`
+    });
+    if (dispatched && dispatched.ok === false) {
+      board.updateTask(task.id, { status: 'failed', result: `dispatch blocked: ${dispatched.error}`, followup: null });
+      pushEvent(`[事件] 任务 ${task.id}「${task.title}」（${agentName}）被守卫拒绝：${dispatched.error}`);
+      return;
+    }
+  }
+  // herdr 席位：结果文件按 ticket+轮次隔离；派单前建目录，收割只读首行 verdict
+  let resultFile = null;
+  if (agentName === 'herdr') {
+    resultFile = path.join(runDir, 'herdr-results', `${task.id}-r${round}.txt`);
+    fs.mkdirSync(path.dirname(resultFile), { recursive: true });
+  }
+  const res = await runAgentSession({
+    agentName, prompt, cwd: env.cwd, taskRef: task.id,
+    onChild: child => handle.attach(child),
+    resumeSessionId: resume ? task.last_session_id : null,
+    resultFile,
+    pane: admission?.pane || null,
+    lease: admission?.lease || null
+  });
 
   const latest = board.task(task.id);
   const h = workspace.harvest(latest, env, { error: res.error, cancelled: handle.cancelled, text: res.text });
@@ -239,6 +311,7 @@ async function runTask(task, agentName, { followup, round, handle }) {
     last_session_id: res.sessionId || latest.last_session_id || null,
     worktree: h.keep || null, branch: h.keep ? env.branch : null, notes: h.notes
   });
+  if (l2ctx) await l2.end(l2ctx, { status: h.status, result: h.result, error: res.error || null });
   log(h.status === 'done' ? C.green(`  ✔ ${task.id} 完成${h.notes.length ? `（${h.notes.join('；')}）` : ''}`) : C.yellow(`  ✗ ${task.id} 失败：${oneLine(h.result, 120)}`));
   const report = h.result.length > REPORT_LIMIT ? `${h.result.slice(0, REPORT_LIMIT)}\n…（报告已截断，完整内容用 get_task("${task.id}") 查看）` : h.result;
   const notes = h.notes.length ? `\n\n备注：${h.notes.join('；')}` : '';
@@ -251,10 +324,19 @@ async function runTask(task, agentName, { followup, round, handle }) {
   else pushEvent(`[事件] 任务 ${task.id}「${task.title}」（${agentName}）失败。\n\n${report}${notes}`);
 }
 
-// 各 agent 的并发上限：router.config.json 的 maxConcurrent 可单独限制某家；缺省不限
-const concurrency = Object.fromEntries(agentNames.map(n => [n, (isChatModel(n) ? CFG.llm[n] : CFG[n])?.maxConcurrent ?? Infinity]));
+// 各 agent 的并发上限：router.config.json 的 maxConcurrent 可单独限制某家；缺省不限。
+// herdr 缺省 1（单 pane 单写者；pane 租约在 runTask 准入处二次兜底）。
+const concurrency = Object.fromEntries(agentNames.map(n => [n,
+  n === 'herdr'
+    ? (CFG.herdr?.maxConcurrent ?? 1)
+    : ((isChatModel(n) ? CFG.llm[n] : CFG[n])?.maxConcurrent ?? Infinity)
+]));
 const capLabel = v => Number.isFinite(v) ? v : '∞';
 const scheduler = new Scheduler({ board, agents: agentNames, concurrency, run: runTask });
+if (pgBoard) attachEventPersistence({ board, scheduler, boardPg: pgBoard });
+// L2 生产接线：IntelRouter（意图/亲和/bandit）+ RunStore（run 隔离）+ SettingsStore（settings 只读）。
+// 默认内存后端；PG 经既有 BoardPg.client 注入。全链 fail-open，不改派发决策。
+const l2 = createL2Wireup({ root: path.join(runDir, 'runs'), seats: agentNames, pgClient: pgBoard?.client || null });
 scheduler.on('started', (t, f) => { noteActivity(); if (!f) log(`  ↳ ${t.id}「${t.title}」开始执行（${t.assignee}）`); });
 scheduler.on('queued', t => log(C.dim(`  … ${t.id} 排队：${t.assignee} 已达并发上限 ${concurrency[t.assignee]}`)));
 scheduler.on('blocked', (t, dep) => pushEvent(`[事件] 任务 ${t.id}「${t.title}」无法开始：依赖的任务 ${dep.id} 失败了。请修复依赖后用 followup_task 重做 ${dep.id}，或 cancel_task 取消 ${t.id}。`));
@@ -481,10 +563,20 @@ async function main() {
   const rpc = await startRpcServer(rpcCtx);
   setBoardEndpoint(rpc);
 
-  // 续接：进程内的执行状态不持久，上次中断时"执行中"的任务标记失败，未开始的续派请求重新排队
-  for (const t of board.tasks) {
-    if (t.status === 'in_progress' && t.assignee !== 'manager') board.updateTask(t.id, { status: 'failed', result: `${t.result ? `${t.result}\n\n` : ''}Interrupted: the router stopped while this task was running.`, followup: null });
-    else if (t.followup?.state === 'running') board.updateTask(t.id, { followup: { ...t.followup, state: undefined } });
+  // 续接：进程内的执行状态不持久。默认（保留旧语义）把中断时"执行中"的任务标记失败；
+  // ROUTER_RECOVER=replay 时走 S0 重放：CLAIMED+in_progress 回到 pending 重新派发，部分结果留档。
+  const RECOVER_MODE = String(process.env.ROUTER_RECOVER || '').toLowerCase();
+  if (args.resume && RECOVER_MODE === 'replay') {
+    const rec = recoverInterrupted(board, { by: 'S0-replay' });
+    for (const r of rec.recovered) {
+      log(C.cyan(`[${stamp()}] ⟲ ${r.id}「${r.title}」从 S0 重放恢复（in_progress → pending；部分结果${r.preserved_result ? '已留档' : '为空'}）`));
+    }
+    if (rec.recovered.length) log(C.dim(`[S0 重放] 恢复 ${rec.recovered.length} 单；续派复位 ${rec.followups.length} 单`));
+  } else {
+    for (const t of board.tasks) {
+      if (t.status === 'in_progress' && t.assignee !== 'manager') board.updateTask(t.id, { status: 'failed', result: `${t.result ? `${t.result}\n\n` : ''}Interrupted: the router stopped while this task was running.`, followup: null });
+      else if (t.followup?.state === 'running') board.updateTask(t.id, { followup: { ...t.followup, state: undefined } });
+    }
   }
 
   // --resume：同一个主代理 CLI 则续接原会话；用户在休眠期间换了主代理则交接给新会话

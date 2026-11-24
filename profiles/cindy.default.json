@@ -1,0 +1,11 @@
+{
+  "agentBackend": "claude-code",
+  "supportedModelIds": ["claude-sonnet-5-5"],
+  "model": {
+    "requestedId": "claude-sonnet-5-5",
+    "effort": "medium"
+  },
+  "permissionMode": "default",
+  "containerSandbox": true,
+  "mcpServers": []
+}
