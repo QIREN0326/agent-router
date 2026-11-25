@@ -13,6 +13,8 @@ import { modelCatalog } from './models.mjs';
 import { providerReady } from '../chat-agent/provider.mjs';
 import { changesSummary, changesDiff } from './changes.mjs';
 import { Attachments } from './attachments.mjs';
+// P0c：三个只读面板（A 面运营台 / C 面交付台 / B 面门户）——纯渲染，无写接口
+import { renderOps, renderDelivery, renderPortal } from './router-pages.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'web', 'public');
@@ -92,6 +94,50 @@ function ensureDemoRepo(template, dir) {
   if (git('init', '-q').status === 0) { git('add', '-A'); git('commit', '-q', '-m', 'demo: initial snapshot'); }
   return dir;
 }
+// ---- P0c：三只读页面 + 其只读数据接口 ----
+// 仅 GET；任何非 GET 一律 403（不新增任何写接口，写操作不进这三页）
+const ROUTER_READONLY_PAGES = new Set([
+  '/router-ops', '/router-delivery', '/router-portal',
+  '/api/ops', '/api/delivery', '/api/ticket'
+]);
+function sendHtml(res, html) {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(html);
+}
+// 运营台首屏的 groups/affinity（真源=magpie providers.json + 状态目录）；失败时降级为空数据，页面仍 200
+async function opsPanelData() {
+  try {
+    const mod = await import('./router-status.mjs');
+    const { loadConfig } = await import('../core/magpie-route.mjs');
+    const doc = loadConfig(mod.providersPath());
+    const readJ = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); } catch { return {}; } };
+    const served = readJ(path.join(mod.stateDir(), 'served.json'));
+    const affinity = readJ(path.join(mod.stateDir(), 'affinity.json'));
+    const groups = {};
+    for (const [name, g] of Object.entries(doc.groups || {})) {
+      const sv = {};
+      for (const m of g.members || []) sv[m] = served[m] || null;
+      groups[name] = { routing: g.routing, members: g.members || [], served: sv };
+    }
+    return { groups, lastRoutes: [], affinity };
+  } catch { return { groups: {}, lastRoutes: [], affinity: {} }; }
+}
+async function routerReadonly(req, res, u) {
+  try {
+    if (u.pathname === '/router-delivery') return sendHtml(res, renderDelivery());
+    if (u.pathname === '/router-portal') return sendHtml(res, renderPortal());
+    if (u.pathname === '/router-ops') return sendHtml(res, renderOps(await opsPanelData()));
+    const mod = await import('./router-status.mjs');
+    if (u.pathname === '/api/ops') return json(res, 200, await mod.collectOps());
+    if (u.pathname === '/api/delivery') return json(res, 200, mod.collectDelivery());
+    if (u.pathname === '/api/ticket') return json(res, 200, await mod.collectTicket(u.searchParams.get('id')));
+    return json(res, 404, { error: '接口不存在' });
+  } catch (e) {
+    if (res.headersSent) return res.end();
+    return json(res, 503, { error: e?.message || String(e) });
+  }
+}
+
 export function createApp({ dataDir = process.env.AGENT_ROUTER_DATA_DIR || path.join(ROOT, 'data'), launch, kill } = {}) {
   dataDir = path.resolve(dataDir);
   const runs = new Runs({ root: ROOT, dataDir, launch, kill });
@@ -116,6 +162,11 @@ export function createApp({ dataDir = process.env.AGENT_ROUTER_DATA_DIR || path.
         ? { 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST', Vary: 'Origin' }
         : {};
       if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+      // P0c：三只读页与其只读数据接口——GET 放行，任何写方法 403（不新增写接口）
+      if (ROUTER_READONLY_PAGES.has(u.pathname)) {
+        if (req.method !== 'GET') return json(res, 403, { error: 'read-only endpoint: write methods are forbidden' });
+        return routerReadonly(req, res, u);
+      }
       if (parts[0] === 'dsh-api' || parts[0] === 'dsh-api-stream') {
         const endpoint = parts.slice(1).join('/');
         if (req.method !== 'POST') return json(res, 405, { error: 'POST required' });

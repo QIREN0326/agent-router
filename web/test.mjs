@@ -513,6 +513,12 @@ test('流式锚点：进行中打开可续显；用户插话触发 rebaseline，
   fs.writeFileSync(streamFile, rec('第一段') + rec('第二段'));
   const sid = f.sessions.managerId(a.id);
   const frames = [];
+  // 轮询等待事件到达（journalPoll 1000ms + streamTimer 250ms，固定 sleep 在负载下会短于实际检测延迟）
+  const waitUntil = async (pred, timeout = 8000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) { if (pred()) return true; await new Promise(r => setTimeout(r, 50)); }
+    return !!pred();
+  };
   const stop = f.bridge.stream('session/follow', { address: { sessionId: sid } }, frame => frames.push(frame));
   t.after(stop);
   const snap = frames.find(x => x.type === 'snapshot');
@@ -523,7 +529,7 @@ test('流式锚点：进行中打开可续显；用户插话触发 rebaseline，
   assert.equal(frames.filter(x => x.type === 'assistant-stream' && x.frame.type === 'chunk').length, 0, 'baseline 已带的增量不应重复下发');
   // ② 流式过程中用户插话：给客户端一个 start 帧触发 rebaseline（客户端没有重排帧）
   fs.appendFileSync(thread, JSON.stringify({ seq: 4, ts: new Date().toISOString(), kind: 'user', data: { text: '插话', queued: true, steer: true } }) + '\n');
-  await new Promise(r => setTimeout(r, 1200));
+  await waitUntil(() => frames.some(x => x.type === 'assistant-stream' && x.frame.type === 'start'));
   const forced = frames.filter(x => x.type === 'assistant-stream' && x.frame.type === 'start');
   assert.equal(forced.length, 1, '插话应触发一次 rebaseline');
   assert.equal(forced[0].frame.attemptId, 'msg-live');
@@ -540,7 +546,7 @@ test('流式锚点：进行中打开可续显；用户插话触发 rebaseline，
   assert.match(JSON.stringify(live2.stream), /第二段/);
   // ④ 后续增量从 baseline 的 nextIndex 续接，不重放
   fs.appendFileSync(streamFile, rec('第三段'));
-  await new Promise(r => setTimeout(r, 1200));
+  await waitUntil(() => frames2.some(x => x.type === 'assistant-stream' && x.frame.type === 'chunk'));
   const chunks = frames2.flatMap(x => x.type === 'assistant-stream' && x.frame.type === 'chunk' ? [x.frame] : []);
   assert.equal(chunks.length, 1);
   assert.equal(chunks[0].index, live2.nextIndex);
@@ -550,7 +556,7 @@ test('流式锚点：进行中打开可续显；用户插话触发 rebaseline，
   const answer = { seq: 5, ts: new Date().toISOString(), kind: 'assistant', data: { text: '完整回答' } };
   fs.appendFileSync(thread, JSON.stringify(answer) + '\n');
   fs.appendFileSync(thread, JSON.stringify({ seq: 6, ts: new Date().toISOString(), kind: 'result', data: { text: '完整回答', isError: false } }) + '\n');
-  await new Promise(r => setTimeout(r, 1400));
+  await waitUntil(() => frames2.some(x => x.type === 'assistant-stream' && x.frame.type === 'end'));
   const msgEvt = frames2.flatMap(x => x.type === 'event' ? [x.event] : []).find(e => e.type === 'assistant/message' && JSON.stringify(e).includes('完整回答'));
   const end = frames2.flatMap(x => x.type === 'assistant-stream' && x.frame.type === 'end' ? [x.frame] : [])[0];
   assert.ok(msgEvt && end, '结算消息与 end 帧都应下发');
