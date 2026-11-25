@@ -129,7 +129,24 @@ export function toolsFor(caller, { chat = false, extra = {}, mode = 'manager' } 
  * @param {{ roster: {name:string,description:string}[], chat?: boolean, cancel?: (id:string, reason:string)=>object, extra?: object }} ctx
  * @returns {object | Promise<object>}  附加工具可能是异步的
  */
-export function callTool(board, caller, name, args = {}, ctx) {
+export function callTool(board, caller, name, args = {}, ctx = {}) {
+  const gov = ctx?.governance;
+  if (gov && typeof gov.guardToolCall === 'function') {
+    const denial = gov.guardToolCall({ caller, name, args });
+    if (denial) return denial; // 治理拒绝：直接作为工具返回值（isError）
+  }
+  const settle = value => {
+    if (gov && typeof gov.recordToolCall === 'function') {
+      try { gov.recordToolCall({ caller, name, args, result: value }); } catch { /* 账本 fail-open */ }
+    }
+    return value;
+  };
+  const out = executeTool(board, caller, name, args, ctx);
+  if (out && typeof out.then === 'function') return out.then(settle, e => settle({ error: String(e?.message || e) }));
+  return settle(out);
+}
+
+function executeTool(board, caller, name, args = {}, ctx) {
   const extra = ctx.extra?.[name];
   if (extra && !TOOL_SCHEMAS[name]) {
     if (extra.for && !extra.for(caller)) return { error: `tool ${name} is not available to ${caller}` };

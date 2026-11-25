@@ -13,6 +13,9 @@ import { Scheduler } from './scheduler.mjs';
 import { Workspace } from './workspace.mjs';
 import { spawnCollect } from '../lib/spawn-util.mjs';
 
+// R-01: 上游回归固定走内存后端（spawn 的子进程继承此 env）；PG 分支由 test-backend-switch 覆盖
+process.env.ROUTER_BACKEND = 'memory';
+
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ROSTER = [{ name: 'manager', description: 'm' }, { name: 'claude', description: 'c' }, { name: 'zcode', description: 'z' }];
 function tmp(t) {
