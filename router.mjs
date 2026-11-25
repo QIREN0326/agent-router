@@ -26,6 +26,7 @@ import { backendMode, openPgBackend } from './core/backend.mjs';
 import { ensureDispatchTicket, attachEventPersistence } from './core/scheduler-pg.mjs';
 import { recoverInterrupted } from './core/main-agent-loop.mjs';
 import { createL2Wireup } from './core/l2-wireup.mjs';
+import { WakeQueue } from './core/concurrency.mjs';
 import { Workspace } from './core/workspace.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { runClaude } from './lib/claude.mjs';
@@ -337,6 +338,15 @@ if (pgBoard) attachEventPersistence({ board, scheduler, boardPg: pgBoard });
 // L2 生产接线：IntelRouter（意图/亲和/bandit）+ RunStore（run 隔离）+ SettingsStore（settings 只读）。
 // 默认内存后端；PG 经既有 BoardPg.client 注入。全链 fail-open，不改派发决策。
 const l2 = createL2Wireup({ root: path.join(runDir, 'runs'), seats: agentNames, pgClient: pgBoard?.client || null });
+// L13：R2 wake 合并队列接入 runtime——board 事件按 taskId 合并（保留最新 payload），
+// 500ms tick 批量消费后对空闲调度器补一次 kick；纯记账，不改变派发决策（fail-open）。
+const wakeQueue = new WakeQueue({ maxEntries: 500 });
+const pushWake = task => {
+  try { wakeQueue.push(task?.id, { reason: 'board:event', payload: { status: task?.status ?? null } }); }
+  catch { /* wake 记账 fail-open */ }
+};
+board.on('task:created', pushWake);
+board.on('task:updated', pushWake);
 scheduler.on('started', (t, f) => { noteActivity(); if (!f) log(`  ↳ ${t.id}「${t.title}」开始执行（${t.assignee}）`); });
 scheduler.on('queued', t => log(C.dim(`  … ${t.id} 排队：${t.assignee} 已达并发上限 ${concurrency[t.assignee]}`)));
 scheduler.on('blocked', (t, dep) => pushEvent(`[事件] 任务 ${t.id}「${t.title}」无法开始：依赖的任务 ${dep.id} 失败了。请修复依赖后用 followup_task 重做 ${dep.id}，或 cancel_task 取消 ${t.id}。`));
@@ -596,7 +606,19 @@ async function main() {
   }
   scheduler.kick();
 
-  setInterval(() => { try { pumpCommands(); idleCheck(); } catch (e) { log(C.red(`tick 异常: ${e.message}`)); } }, 500);
+  setInterval(() => {
+    try {
+      pumpCommands();
+      idleCheck();
+      // L13：批量消费 wake 合并队列；有唤醒且调度器空闲时补一次 kick（幂等）。
+      const wakes = wakeQueue.takeWakes();
+      if (wakes.length) {
+        runStatus.wake = { ...wakeQueue.stats, last_batch: wakes.length };
+        writeStatus();
+        if (scheduler.idle()) scheduler.kick();
+      }
+    } catch (e) { log(C.red(`tick 异常: ${e.message}`)); }
+  }, 500);
 
   let sigints = 0;
   process.on('SIGINT', () => {

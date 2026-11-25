@@ -2,6 +2,45 @@
 // 生命周期由 Router 掌管：子代理会话启动即 in_progress，会话正常结束即 done（最终回复作为报告）；
 // 子代理只在需要主动报告失败、或补充结构化结果时才调用 update_task。
 
+// L13 接线：R6 评审层（稀疏互评拓扑 + QUARE 冲突检测）与 S1 注册表 v2（策略表选席）。
+import { buildSparseReviewPlan, detectConflicts, REVIEW_SEED } from './review.mjs';
+import { matchStrategy } from './provider-registry-v2.mjs';
+
+/** 注册表 v2 策略表 → 自动派席：仅当策略候选在花名册里才替换，否则原样返回（不虚构席位）。 */
+function resolveAutoAssignee(requested, text = '', members = []) {
+  if (requested !== 'auto' && requested !== 'agent-auto') return requested;
+  const row = matchStrategy(text);
+  const chain = row ? [row.primary, ...(row.fallbacks || [])].filter(Boolean) : [];
+  return chain.find(seat => members.includes(seat)) || requested;
+}
+
+/** 收尾评审快照：完成/失败任务即结论，跑稀疏评审拓扑 + QUARE 冲突检测；fail-open。 */
+function reviewFinishedTasks(board) {
+  try {
+    const conclusions = (board.tasks || [])
+      .filter(t => ['done', 'failed'].includes(t.status))
+      .map(t => ({
+        conclusionId: t.id,
+        runId: t.id,
+        seat: t.assignee,
+        subject: t.title,
+        verdict: t.status === 'done' ? 'PASS' : 'FAIL',
+        ...(t.status === 'failed' ? { failure: { phenomenon: 'task failed', cause: `task:${t.id}` } } : {})
+      }));
+    if (!conclusions.length) return null;
+    const conflicts = detectConflicts(conclusions);
+    let plan = null;
+    if (conclusions.length >= 3) {
+      const p = buildSparseReviewPlan(conclusions, { seed: REVIEW_SEED });
+      plan = {
+        seed: p.seed, k: p.k, edges: p.edges.length, density: p.stats.density,
+        edges_sha16: p.edges_sha16, every_conclusion_reviewed: p.stats.every_conclusion_reviewed
+      };
+    }
+    return { conclusions: conclusions.length, plan, conflicts: { count: conflicts.count, by_type: conflicts.by_type } };
+  } catch { return null; }
+}
+
 const MANAGER_ONLY = new Set(['create_task', 'followup_task', 'cancel_task', 'finish_run']);
 // 平等互联模式（--collab peer）：这三个工具对所有成员开放（逐个校验创建者权限）；finish_run 永远仅管理者
 const PEER_OPEN = new Set(['create_task', 'followup_task', 'cancel_task']);
@@ -159,10 +198,12 @@ function executeTool(board, caller, name, args = {}, ctx) {
   switch (name) {
     case 'create_task': {
       if (!args.title || !args.assignee) return { error: 'title and assignee are required' };
-      if (!members.includes(args.assignee)) return { error: `assignee "${args.assignee}" is not on the roster (${members.join(', ')})` };
+      // L13：assignee=auto/agent-auto 时按注册表 v2 策略表选席（候选不在花名册则保持原样，交给下方花名册校验）
+      const assignee = resolveAutoAssignee(args.assignee, `${args.title} ${args.spec || ''}`, members);
+      if (!members.includes(assignee)) return { error: `assignee "${assignee}" is not on the roster (${members.join(', ')})` };
       const missing = (args.blocked_by || []).filter(id => !board.task(id));
       if (missing.length) return { error: `unknown blocked_by task(s): ${missing.join(', ')}` };
-      const t = board.createTask(args, caller);
+      const t = board.createTask({ ...args, assignee }, caller);
       return { id: t.id, title: t.title, assignee: t.assignee, status: t.status };
     }
     case 'followup_task': {
@@ -212,9 +253,16 @@ function executeTool(board, caller, name, args = {}, ctx) {
       return board.inbox(caller).map(m => ({ id: m.id, from: m.from, task_id: m.task_id, content: m.content, ts: m.ts }));
     case 'get_roster':
       return { me: caller, roster: ctx.roster };
-    case 'finish_run':
+    case 'finish_run': {
+      // L13：收尾即评审——完成/失败任务作为结论跑稀疏拓扑与 QUARE 冲突检测，随回执交给主代理（fail-open）
+      const review = reviewFinishedTasks(board);
       board.finish(args.summary ?? '', caller);
-      return { ok: true, message: 'Summary recorded; the router will shut down after running tasks finish.' };
+      return {
+        ok: true,
+        message: 'Summary recorded; the router will shut down after running tasks finish.',
+        ...(review ? { review } : {})
+      };
+    }
   }
   return { error: `unknown tool ${name}` };
 }

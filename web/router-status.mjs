@@ -12,6 +12,9 @@ import { loadConfig, route, dispatchByRoute, DEFAULT_STATE_DIR } from '../core/m
 import { renderOps, renderDelivery, renderPortal, renderSettings } from './router-pages.mjs';
 import { SettingsStore } from '../core/settings-store.mjs';
 import { errorPayload } from '../core/humanize.mjs';
+// L13 接线：R2 认领审计（只读）+ S1 注册表 v2 快照，挂到 /api/ops 只读面。
+import { auditClaims } from '../core/concurrency.mjs';
+import { registrySnapshot } from '../core/provider-registry-v2.mjs';
 
 export const DEFAULT_PORT = 3931;
 export const DEFAULT_SPAN_PATH = 'D:/HermesData/cache/lv3_work/router_spans.jsonl';
@@ -73,11 +76,20 @@ export async function collectOps({ client = null } = {}) {
       db.query("SELECT count(*) AS n FROM router_task_events WHERE event_type='guard:blocked' AND created_at > now() - interval '24 hours'"),
       db.query("SELECT count(*) AS n FROM router_task_events WHERE event_type='guard:blocked' AND payload->>'guard'='halt' AND created_at > now() - interval '1 hour'")
     ]);
+    // L13：认领三查（悬空 CLAIMED / 双锁不一致 / 终态错配）——只读投影，查询失败不影响运营台
+    let claims = null;
+    try {
+      const { rows: claimRows } = await db.query(
+        'SELECT id,status,claim_state,checkout_run_id,execution_run_id,finished_at FROM router_tickets ORDER BY id LIMIT 500');
+      claims = auditClaims(claimRows.map(r => ({ ...r, id: `T${r.id}` })));
+    } catch { claims = null; }
     return {
       tickets: tickets.rows,
       events: events.rows,
       guards_triggered: Number(guards.rows[0]?.n || 0),
-      halted: Number(halts.rows[0]?.n || 0) > 0
+      halted: Number(halts.rows[0]?.n || 0) > 0,
+      claims,
+      registry: registrySnapshot()
     };
   } finally {
     if (own && db && typeof db.end === 'function') { try { await db.end(); } catch {} }
