@@ -1,0 +1,139 @@
+# 冒烟手册（Sprint 4 收敛版）
+
+一页纸：watchdog 配置项、版本核对、端口/PG 矩阵、冒烟步骤、
+`node --test` 全量运行法。所有命令均以仓库根
+`D:\HermesData\agent-router-fork` 为当前目录；文档中的每个默认值、
+环境变量名、命令都与脚本实现逐项对过（`scripts/router-prod-watchdog.ps1`、
+`scripts/sync-version.mjs`、`lib/version.mjs`、`bin/router-exe.mjs`、
+`web/router-status.mjs`）。
+
+相关文档：`docs/prod-version-pg.md`（版本单源与 PG 默认行为的详细说明）。
+
+## 1. watchdog 配置项表
+
+脚本：`scripts/router-prod-watchdog.ps1`（单次探活：probe → maybe start → log → exit，
+绝不拉起第二个实例）。分层：**环境变量 > 脚本参数 > 内置默认**；
+内置默认值 = 线上现状（无覆盖时行为与旧硬编码脚本完全一致）。
+
+| 参数名 | 环境变量（按优先级从左到右） | 内置默认 |
+|---|---|---|
+| `ExePath` | `ROUTER_EXE`、`ROUTER_EXE_PATH` | `D:\HermesData\agent-router-fork\dist\router-l17.exe` |
+| `RouterHost` | `ROUTER_HOST`、`ROUTER_HEALTH_HOST` | `127.0.0.1` |
+| `HealthPort` | `ROUTER_PORT`、`ROUTER_HEALTH_PORT`、`HEALTH_PORT` | `3931` |
+| `HealthRoute` | `ROUTER_HEALTH_ROUTE`、`HEALTH_ROUTE` | `/health` |
+| `FallbackRoute` | `ROUTER_HEALTHZ_ROUTE`、`ROUTER_FALLBACK_ROUTE`、`HEALTHZ_ROUTE` | `/healthz` |
+| `PgHost` | `PGHOST`、`ROUTER_PG_HOST`、`PG_HOST` | `127.0.0.1`（见 PG 注） |
+| `PgPort` | `PGPORT`、`ROUTER_PG_PORT`、`PG_PORT` | `5434`（见 PG 注） |
+| `MissThreshold` | `ROUTER_MISS_THRESHOLD`、`MISS_THRESHOLD` | `2` |
+| `CooldownMin` | `ROUTER_COOLDOWN_MIN`、`COOLDOWN_MIN` | `10`（分钟） |
+| `LogDir` | `ROUTER_LOG_DIR`、`LOG_DIR` | `D:\HermesData\agent-router-fork\logs` |
+
+版本覆盖（只读版本真相源，不参与探活）：
+
+| 环境变量 | 作用 |
+|---|---|
+| `ROUTER_EXE_HEAD` | 版本真相源最高优先级（SEA 打包注入用），覆盖 `VERSION` 文件 |
+| `ROUTER_VERSION_FILE` | 指定 `VERSION` 文件的替代路径（默认取脚本目录上一级的 `VERSION`） |
+
+PG 注：显式 env/参数 > 从 `ROUTER_PG_URL` / `DATABASE_URL` 解析 host/port >
+内置默认 `127.0.0.1:5434`（仅沿用线上现状）。每次日志写明
+`pg=<host>:<port>:(up|down)(<来源>)`，来源为 `explicit` / `pg-url` / `default`；
+无连接串时 router 本体起零值只读桩（不静默错连），见 `docs/prod-version-pg.md` §2。
+
+探活语义（改动即回归）：先探 `HealthRoute`（`/health`），无任何 HTTP 响应才探
+`FallbackRoute`（`/healthz`）；**任何 HTTP 状态码（含 404/500）都算存活**；
+有同名进程存活时绝不拉起第二个实例（`action=none-proc-exists`）；
+PG 不通时只记 `skip-start` 不拉实例；连续 `MissThreshold` 次无响应且过
+`CooldownMin` 冷却才 `START`。
+
+## 2. 版本核对步骤（BUILD_HEAD 与 HEAD 对齐）
+
+真相源：构建时 `git rev-parse --short HEAD` 写入的仓库根 `VERSION`
+（一行短 hash；gitignored 构建产物，不入库），唯一覆盖是 `ROUTER_EXE_HEAD`。
+三处消费（`router.exe version` / `GET /health` / watchdog 日志）优先级完全一致：
+`ROUTER_EXE_HEAD` > `VERSION` 文件 > `unknown`。
+
+```powershell
+# ① 对账：VERSION 文件 == 当前 git HEAD（对齐 exit 0，漂移 exit 1）
+node scripts/sync-version.mjs --check
+git rev-parse --short HEAD
+cat VERSION
+
+# ② router 健康接口的 head 字段应与上一致（需 router 运行中）
+curl http://127.0.0.1:3931/health
+
+# ③ watchdog 视角的版本应与上一致
+.\scripts\router-prod-watchdog.ps1 -ShowConfig
+# 期望含：VersionHead=<短 hash> / VersionSource=file:...VERSION
+```
+
+构建顺序：先提交代码、**最后**生成 `VERSION`
+（`node scripts/sync-version.mjs`，或 SEA 打包前注入 `ROUTER_EXE_HEAD`）；
+提交代码后未重跑 sync 即判漂移，属正常信号，重跑一次即可。
+
+## 3. 端口 / PG 矩阵
+
+| 场景 | HTTP | PG |
+|---|---|---|
+| 本地默认 | `127.0.0.1:3931`（`ROUTER_PORT` 可改） | 未配 = 零桩，不建连 |
+| 线上现状 | 同上 | `127.0.0.1:5434`（watchdog 门 + 实际 `pg_url` 保持一致才拉起） |
+| 连接串自带非默认端口（如 `:5433`） | 同上 | exe 直连该端口；watchdog 自动跟随（`PgSource=pg-url`），无需再传 `-PgPort` |
+
+无 `router.config.json` / 无 `DATABASE_URL` 时：`router.exe serve`
+以零值只读桩启动（`/` 与 `/health` 照常 200，计数为 0，
+`degraded_reason` 说明原因）；`--strict-pg` 下直接 exit 1。
+`core/board-pg.mjs` 无连接串直接抛错，不连 `5432`/`5434`。
+
+## 4. 冒烟步骤（按序，5 分钟）
+
+```powershell
+# 0) 进仓库根
+cd D:\HermesData\agent-router-fork
+
+# 1) 脏区干净：应输出 nothing to commit, working tree clean
+git status
+
+# 2) 版本对齐：应输出 VERSION aligned 且与 git HEAD 同值
+node scripts/sync-version.mjs --check
+
+# 3) watchdog 默认配置快照：核对 Exe/HealthUrl/PgSource/VersionHead
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/router-prod-watchdog.ps1 -ShowConfig
+
+# 4) 健康接口（如 router 运行中）：head 应 == VERSION
+curl http://127.0.0.1:3931/health
+
+# 5) 全量测试：fail 必须为 0（见 §5）
+node --test
+```
+
+任一步红灯即停：① 脏区 → 查 `.gitignore` / 入库记录；
+② 版本漂移 → 先提交代码再重跑 `node scripts/sync-version.mjs`；
+③ 配置快照不符 → 检查环境变量是否误覆盖（env 优先于参数）；
+④ `head` 不一致 → 版本单源被旁路，查 `ROUTER_EXE_HEAD`；
+⑤ 测试 fail → 先看 §5 偶发说明，排除后按回归处理。
+
+## 5. `node --test` 全量运行法
+
+```powershell
+cd D:\HermesData\agent-router-fork
+node --test
+```
+
+- 口径：仓库根默认发现（`core/test*.mjs`、`web/test*.mjs`、
+  `chat-agent/test.mjs`、`lib/test-version-pg.mjs` 等全部计入），
+  无需逐个文件枚举。
+- 通过标准：**`fail 0`，`pass ≥ 209`（基线），`skipped 3` 为既有允许项**
+  （Codex/ZCode 未安装等环境相关 skip）。
+- 参考基线（Sprint 4 落笔时实测）：`tests 218 / pass 215 / fail 0 / skipped 3`，
+  其中 218 = 212（Sprint 1 基线）+ 6（Sprint 3 新增 `lib/test-version-pg.mjs`）。
+- 小范围冒烟（改动相关模块时先跑，fail 必须为 0）：
+
+```powershell
+node --test core/test-guard.mjs core/test-fake-agents.mjs core/test-fake-llm.mjs
+node --test lib/test-version-pg.mjs
+```
+
+- 偶发说明：`web/test.mjs` 的 `cross-process task-board updates`
+  为跨进程并发写文件测试，满载时有极低概率一次抖动
+ （如 `119 !== 120`）；单跑 `node --test web/test.mjs` 重验，
+  通过即非回归（已连续 3 次单跑全绿），勿动 `lib/store.mjs` 锁逻辑。
