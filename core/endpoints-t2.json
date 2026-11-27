@@ -1,0 +1,216 @@
+[
+  {
+    "id": "cowork",
+    "round1": {
+      "api_base": null,
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "evidence": "cache/lv3_work/t2_run/cowork.json"
+    },
+    "round2": {
+      "api_base": null,
+      "transport": "unknown",
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "key_present": false,
+      "direction": "none",
+      "reason": "no-endpoint-inventory",
+      "health_probe": null,
+      "evidence": "cache/lv3_work/t2_run2/cowork.json"
+    }
+  },
+  {
+    "id": "codex",
+    "round1": {
+      "api_base": null,
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "evidence": "cache/lv3_work/t2_run/codex.json"
+    },
+    "round2": {
+      "api_base": null,
+      "transport": "unknown",
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "key_present": false,
+      "direction": "none",
+      "reason": "no-endpoint-inventory",
+      "health_probe": null,
+      "evidence": "cache/lv3_work/t2_run2/codex.json"
+    }
+  },
+  {
+    "id": "workbuddy",
+    "round1": {
+      "api_base": null,
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "evidence": "cache/lv3_work/t2_run/workbuddy.json"
+    },
+    "round2": {
+      "api_base": null,
+      "transport": "unknown",
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "key_present": false,
+      "direction": "none",
+      "reason": "no-endpoint-inventory",
+      "health_probe": null,
+      "evidence": "cache/lv3_work/t2_run2/workbuddy.json"
+    }
+  },
+  {
+    "id": "astron",
+    "round1": {
+      "api_base": null,
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "evidence": "cache/lv3_work/t2_run/astron.json"
+    },
+    "round2": {
+      "api_base": null,
+      "transport": "unknown",
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "key_present": false,
+      "direction": "none",
+      "reason": "no-endpoint-inventory",
+      "health_probe": null,
+      "evidence": "cache/lv3_work/t2_run2/astron.json"
+    }
+  },
+  {
+    "id": "saa",
+    "round1": {
+      "api_base": null,
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "evidence": "cache/lv3_work/t2_run/saa.json"
+    },
+    "round2": {
+      "api_base": null,
+      "transport": "unknown",
+      "connectivity": "blocked",
+      "health": "blocked",
+      "trial": "blocked",
+      "enabled": false,
+      "key_present": false,
+      "direction": "none",
+      "reason": "no-endpoint-inventory",
+      "health_probe": null,
+      "evidence": "cache/lv3_work/t2_run2/saa.json"
+    }
+  },
+  {
+    "id": "agentscope",
+    "round1": {
+      "api_base": "http://127.0.0.1:8899",
+      "connectivity": "fail",
+      "health": "fail",
+      "trial": "fail",
+      "enabled": false,
+      "evidence": "cache/lv3_work/t2_run/agentscope.json"
+    },
+    "round2": {
+      "api_base": "http://127.0.0.1:8899",
+      "transport": "http",
+      "connectivity": "fail",
+      "health": "fail",
+      "trial": "fail",
+      "enabled": false,
+      "key_present": false,
+      "direction": "none",
+      "reason": "endpoint_unreachable",
+      "health_probe": {
+        "error": "URLError: <urlopen error [WinError 10061] No connection could be made because the target machine actively refu",
+        "elapsed_ms": 2040
+      },
+      "evidence": "cache/lv3_work/t2_run2/agentscope.json"
+    }
+  },
+  {
+    "id": "n8n",
+    "round1": {
+      "api_base": "http://127.0.0.1:5678/api/v1",
+      "connectivity": "ok",
+      "health": "ok",
+      "trial": "ok",
+      "enabled": true,
+      "evidence": "cache/lv3_work/t2_run/n8n.json"
+    },
+    "round2": {
+      "api_base": "http://127.0.0.1:5678/api/v1",
+      "transport": "http",
+      "connectivity": "fail",
+      "health": "fail",
+      "trial": "fail",
+      "enabled": false,
+      "key_present": true,
+      "direction": "push-only",
+      "reason": "endpoint_unreachable",
+      "health_probe": {
+        "error": "URLError: <urlopen error [WinError 10061] No connection could be made because the target machine actively refu",
+        "elapsed_ms": 2059
+      },
+      "evidence": "cache/lv3_work/t2_run2/n8n.json"
+    },
+    "round2b": {
+      "api_base": "http://127.0.0.1:5678/api/v1",
+      "transport": "http",
+      "at": "2026-11-24T03:10+08:00",
+      "connectivity": "ok",
+      "health": "ok",
+      "trial": "ok",
+      "enabled": true,
+      "key_present": true,
+      "direction": "push-only",
+      "reason": "recheck_after_recovery",
+      "health_probe": {
+        "url": "http://127.0.0.1:5678/healthz",
+        "status": 200,
+        "elapsed_ms": 11
+      },
+      "trial_probe": {
+        "url": "http://127.0.0.1:5678/api/v1/workflows?limit=1",
+        "status": 200,
+        "elapsed_ms": 124,
+        "data0_id_present": true
+      },
+      "evidence": "cache/lv3_work/t2_run2/n8n_recheck.json"
+    },
+    "enabled": true,
+    "enabled_basis": "round2b（03:10 复探：healthz 200 + workflows 200 且 data[0].id 存在）"
+  },
+  {
+    "at": "2026-11-23T19:03:13.538650+00:00",
+    "round2b_at": "2026-11-23T19:10:00+00:00",
+    "code_untouched": true,
+    "s1_sha_after": {
+      "router.mjs": "45a9987b80868ef4",
+      "core/magpie-route.mjs": "2bc64712785de2d7",
+      "core/intel.mjs": "ecf5b0be80f60d56",
+      "core/provider-registry-v2.mjs": "e7433480b2b241bc",
+      "core/governance.mjs": "918df21b242a0b1c",
+      "core/agent-providers.json": "13a9cae6122a109c"
+    },
+    "snapshot": "round1 rows kept verbatim in core/endpoints-t2.r1.json（本文件保留 round1 摘要字段 + 本轮 round2 对象）"
+  }
+]

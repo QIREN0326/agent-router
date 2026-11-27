@@ -1,0 +1,113 @@
+[
+  {
+    "id": "cowork",
+    "api_base": null,
+    "transport": "unknown",
+    "connectivity": "blocked",
+    "health": "blocked",
+    "trial": "blocked",
+    "enabled": false,
+    "key_present": false,
+    "direction": "none",
+    "evidence": "cache/lv3_work/t2_run/cowork.json",
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "reason": "no-endpoint-inventory"
+  },
+  {
+    "id": "codex",
+    "api_base": null,
+    "transport": "unknown",
+    "connectivity": "blocked",
+    "health": "blocked",
+    "trial": "blocked",
+    "enabled": false,
+    "key_present": false,
+    "direction": "none",
+    "evidence": "cache/lv3_work/t2_run/codex.json",
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "reason": "no-endpoint-inventory",
+    "note": "lib/codex.mjs 为本地 CLI 适配器；无对外 HTTP base"
+  },
+  {
+    "id": "workbuddy",
+    "api_base": null,
+    "transport": "unknown",
+    "connectivity": "blocked",
+    "health": "blocked",
+    "trial": "blocked",
+    "enabled": false,
+    "key_present": false,
+    "direction": "none",
+    "evidence": "cache/lv3_work/t2_run/workbuddy.json",
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "reason": "no-endpoint-inventory",
+    "note": "实现形态为 n8n 内 WorkBuddy Pack 工作流；无独立 API base"
+  },
+  {
+    "id": "astron",
+    "api_base": null,
+    "transport": "unknown",
+    "connectivity": "blocked",
+    "health": "blocked",
+    "trial": "blocked",
+    "enabled": false,
+    "key_present": false,
+    "direction": "none",
+    "evidence": "cache/lv3_work/t2_run/astron.json",
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "reason": "no-endpoint-inventory"
+  },
+  {
+    "id": "saa",
+    "api_base": null,
+    "transport": "unknown",
+    "connectivity": "blocked",
+    "health": "blocked",
+    "trial": "blocked",
+    "enabled": false,
+    "key_present": false,
+    "direction": "none",
+    "evidence": "cache/lv3_work/t2_run/saa.json",
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "reason": "no-endpoint-inventory"
+  },
+  {
+    "id": "agentscope",
+    "api_base": "http://127.0.0.1:8899",
+    "transport": "http",
+    "connectivity": "fail",
+    "health": "fail",
+    "trial": "fail",
+    "enabled": false,
+    "key_present": false,
+    "direction": "none",
+    "evidence": "cache/lv3_work/t2_run/agentscope.json",
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "reason": "endpoint_not_served: WinError 10061 拒绝连接；依赖端口 8000 被 com.docker.backend 占用"
+  },
+  {
+    "id": "n8n",
+    "api_base": "http://127.0.0.1:5678/api/v1",
+    "transport": "http",
+    "connectivity": "ok",
+    "health": "ok",
+    "trial": "ok",
+    "enabled": true,
+    "key_present": true,
+    "direction": "push-only",
+    "evidence": "cache/lv3_work/t2_run/n8n.json",
+    "at": "2026-11-23T18:59:07.638933+00:00"
+  },
+  {
+    "at": "2026-11-23T18:59:07.638933+00:00",
+    "code_untouched": true,
+    "s1_sha_after": {
+      "router.mjs": "45a9987b80868ef4",
+      "core/magpie-route.mjs": "2bc64712785de2d7",
+      "core/intel.mjs": "ecf5b0be80f60d56",
+      "core/provider-registry-v2.mjs": "e7433480b2b241bc",
+      "core/governance.mjs": "918df21b242a0b1c",
+      "core/agent-providers.json": "13a9cae6122a109c"
+    }
+  }
+]

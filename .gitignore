@@ -11,6 +11,12 @@ router.config.json
 node_modules/
 *.log
 
+# Sprint1 脏区收敛：Node SEA 构建产物（bin/router-sea.blob 由 bin/sea-config.json 生成，可重建，不入库）
+*.blob
+
+# Sprint1 脏区收敛：watchdog 运行时日志与状态（logs/*.log + *.state.json，机器相关，不入库）
+logs/
+
 # deepseek-harness 前端源码树（重建 dsh-web/ 用；见 web/dsh-harness-patch/README 流程）
 deepseek-harness/
 dist/
