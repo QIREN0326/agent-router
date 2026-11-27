@@ -11,8 +11,52 @@ const path = require('node:path');
 const http = require('node:http');
 const { pathToFileURL } = require('node:url');
 
-const BUILD_HEAD = process.env.ROUTER_EXE_HEAD || 'eadd042';
-const BUILD_TIME = process.env.ROUTER_EXE_BUILT_AT || '2026-11-26T07:20:00Z';
+// Sprint 3 版本单源：真相源 = 构建时 git HEAD 写入的仓库根 VERSION 文件
+// （一行短 hash；gitignored 构建产物，不入库；缺文件属正常，构建时由
+// scripts/sync-version.mjs 生成；SEA 打包另可用环境变量注入）。
+// 优先级与 lib/version.mjs、watchdog ps1 一致：
+// 环境变量 ROUTER_EXE_HEAD > VERSION 文件 > 'unknown'。
+// 本文件是 CJS（SEA），用 fs 内联同逻辑读同一文件，不另起真相源。
+function readVersionFile() {
+  const candidates = [
+    process.env.ROUTER_VERSION_FILE || null,
+    path.join(__dirname, '..', 'VERSION'),
+    path.join(exeDir(), '..', 'VERSION'),
+  ].filter(Boolean);
+  for (const f of candidates) {
+    try {
+      const first = fs.readFileSync(f, 'utf8').split(/\r?\n/)[0].trim();
+      if (/^[0-9a-f]{7,40}$/i.test(first)) return { head: first.toLowerCase(), file: f };
+    } catch { /* 缺文件就试下一个 */ }
+  }
+  return { head: null, file: null };
+}
+
+function resolveBuildHead() {
+  const env = (process.env.ROUTER_EXE_HEAD || '').trim();
+  if (env) return { head: env, source: 'env:ROUTER_EXE_HEAD' };
+  const { head, file } = readVersionFile();
+  if (head) return { head, source: 'file:' + file };
+  return { head: 'unknown', source: 'none' };
+}
+
+function resolveBuiltAt(versionFile) {
+  const env = (process.env.ROUTER_EXE_BUILT_AT || '').trim();
+  if (env) return { builtAt: env, source: 'env:ROUTER_EXE_BUILT_AT' };
+  if (versionFile) {
+    try {
+      const st = fs.statSync(versionFile);
+      return { builtAt: new Date(st.mtimeMs).toISOString(), source: 'file-mtime:' + versionFile };
+    } catch { /* 继续 */ }
+  }
+  return { builtAt: 'unknown', source: 'none' };
+}
+
+const _bh = resolveBuildHead();
+const BUILD_HEAD = _bh.head;
+const BUILD_HEAD_SOURCE = _bh.source;
+const _bt = resolveBuiltAt(_bh.source.startsWith('file:') ? _bh.source.slice(5) : null);
+const BUILD_TIME = _bt.builtAt;
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'router');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'router-config.json');
@@ -67,20 +111,33 @@ function degradeReason(e, kind) {
   return (kind ? kind + ': ' : '') + (msg || 'unknown');
 }
 
+// Sprint 3 PG 可配置化：连接串优先级 环境变量 > 配置文件 > 空（零桩）。
+// ROUTER_PG_URL / DATABASE_URL 任一非空即覆盖 router-config.json 的 pg_url。
+// 无连接串时默认零值只读桩（/ 与 /health 照常 200，计数为 0），绝不静默错连
+// 任何默认端口；--strict-pg 下直接硬失败退出。覆盖来源写入日志，不进任何输出。
+function resolvePgUrl(cfg) {
+  const env = (process.env.ROUTER_PG_URL || process.env.DATABASE_URL || '').trim();
+  if (env) return { url: env, source: process.env.ROUTER_PG_URL ? 'env:ROUTER_PG_URL' : 'env:DATABASE_URL' };
+  if (cfg.pg_url) return { url: cfg.pg_url, source: 'file:' + CONFIG_PATH };
+  return { url: '', source: 'none' };
+}
+
 async function makeClient(cfg, { strict = false } = {}) {
   lastDegradeReason = null;
-  if (!cfg.pg_url) {
-    lastDegradeReason = 'pg_url-empty: pg_url 未配置（' + CONFIG_PATH + '），零值只读桩代替';
+  const { url: pgUrl, source: pgSource } = resolvePgUrl(cfg);
+  console.error('pg source: ' + pgSource + (pgUrl ? '' : '（无连接串 → 零值只读桩；设 ROUTER_PG_URL/DATABASE_URL 或配 pg_url 覆盖）'));
+  if (!pgUrl) {
+    lastDegradeReason = 'pg_url-empty: pg_url 未配置（' + CONFIG_PATH + '；可用 ROUTER_PG_URL / DATABASE_URL 覆盖），零值只读桩代替';
     console.error('note: pg_url 为空，使用零值只读桩（/ 返回 200，计数为 0）');
     if (strict) {
-      throw new Error('strict-pg: pg_url 为空（' + CONFIG_PATH + '）—— 拒绝零桩启动');
+      throw new Error('strict-pg: pg_url 为空（' + CONFIG_PATH + '；可用 ROUTER_PG_URL / DATABASE_URL 覆盖）—— 拒绝零桩启动');
     }
     return zeroClient();
   }
   try {
     const pg = await import('pg');
     const Client = pg.default?.Client || pg.Client;
-    const client = new Client({ connectionString: cfg.pg_url });
+    const client = new Client({ connectionString: pgUrl });
     await client.connect();
     return client;
   } catch (e) {
@@ -163,7 +220,9 @@ const SEA_ASSETS = [
   'lib/thread.mjs',
   'lib/policy-gate.mjs',
   'core/pane-lease.mjs',
-  'core/agent-providers.json'
+  'core/agent-providers.json',
+  // Sprint 3: 版本单源（lib/version.mjs，web/router-status.mjs 的 /health 依赖）
+  'lib/version.mjs'
 ];
 
 function isSea() {
@@ -212,17 +271,22 @@ async function cmdServe(strict = false) {
   try {
     const l2 = await import(pathToFileURL(resolveCoreFile('l2-wireup.mjs')).href);
     const enabled = l2.L2_ARMS.filter(a => a.enabled).map(a => a.id);
-    l2line = `[l2] wireup ok arms=${l2.L2_ARMS.length} enabled=[${enabled.join(',')}] backend=${cfg.pg_url ? 'pg' : 'memory'}`;
+    l2line = `[l2] wireup ok arms=${l2.L2_ARMS.length} enabled=[${enabled.join(',')}] backend=${resolvePgUrl(cfg).url ? 'pg' : 'memory'}`;
   } catch (e) {
     l2line = `[l2] wireup load-failed: ${e?.message || e}`;
   }
   console.log(l2line);
+  console.log('[version] head=' + BUILD_HEAD + ' source=' + BUILD_HEAD_SOURCE + ' built_at=' + BUILD_TIME);
   const srv = mod.createStatusServer({
     client, port: cfg.port,
     reconnect: c => makeClient(c, { strict: true }),
     // L27：启动期降级原因（零桩时非空；pg 正常时为 null）；reload 重建成功后置 null
     degradedReason: client?.isStub ? (lastDegradeReason || 'degraded') : null,
-    strictPg: strict
+    strictPg: strict,
+    // Sprint 3：health/状态输出与 version 同源（env > VERSION 文件）
+    buildHead: BUILD_HEAD,
+    buildHeadSource: BUILD_HEAD_SOURCE,
+    builtAt: BUILD_TIME
   });
   await new Promise((resolve, reject) => {
     srv.once('error', reject);
@@ -266,6 +330,7 @@ function cmdVersion() {
   ensureConfig(); // 首次运行即生成默认配置（version 也触发）
   console.log('router.exe version');
   console.log('fork HEAD: ' + BUILD_HEAD);
+  console.log('head source: ' + BUILD_HEAD_SOURCE);
   console.log('built at: ' + BUILD_TIME);
   console.log('node: ' + process.version);
   console.log('config: ' + CONFIG_PATH);

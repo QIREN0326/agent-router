@@ -16,11 +16,27 @@
 #   HealthPort    ROUTER_PORT, ROUTER_HEALTH_PORT, HEALTH_PORT   3931
 #   HealthRoute   ROUTER_HEALTH_ROUTE, HEALTH_ROUTE         /health
 #   FallbackRoute ROUTER_HEALTHZ_ROUTE, ROUTER_FALLBACK_ROUTE, HEALTHZ_ROUTE   /healthz
-#   PgHost        PGHOST, ROUTER_PG_HOST, PG_HOST            127.0.0.1
-#   PgPort        PGPORT, ROUTER_PG_PORT, PG_PORT            5434
+#   PgHost        PGHOST, ROUTER_PG_HOST, PG_HOST            127.0.0.1 (see PG note)
+#   PgPort        PGPORT, ROUTER_PG_PORT, PG_PORT            5434 (see PG note)
 #   MissThreshold ROUTER_MISS_THRESHOLD, MISS_THRESHOLD      2
 #   CooldownMin   ROUTER_COOLDOWN_MIN, COOLDOWN_MIN          10
 #   LogDir        ROUTER_LOG_DIR, LOG_DIR                   D:\HermesData\agent-router-fork\logs
+#
+# PG note (Sprint 3): the watchdog gate probes PgHost:PgPort with Test-NetConnection
+# before START. Precedence: explicit env/param > host/port parsed from
+# ROUTER_PG_URL / DATABASE_URL (when set and no explicit override) > built-in
+# default 127.0.0.1:5434. The default only preserves the live prod setup; when
+# neither is configured the router itself starts in zero-stub read-only mode
+# (no silent wrong connect) and the watchdog logs pg=<addr>(source) so the
+# effective target is always visible. PgSource in -ShowConfig shows which won.
+#
+# Version note (Sprint 3): single source of truth is the build-time git HEAD,
+# materialized as the repo-root VERSION file (written by scripts/sync-version.mjs;
+# a gitignored build artifact, NOT committed) with env ROUTER_EXE_HEAD as the
+# only override. Precedence: ROUTER_EXE_HEAD > ROUTER_VERSION_FILE (or
+# <repo>/VERSION) > git rev-parse > unknown. Every CHECK log line carries
+# head=<value> from that source, matching the router /health `head` field
+# and `version` output.
 #
 # Examples:
 #   .\router-prod-watchdog.ps1
@@ -86,8 +102,50 @@ $HealthHost = Resolve-StringConfig (Get-FirstEnv @('ROUTER_HOST','ROUTER_HEALTH_
 $Port       = Resolve-IntConfig    (Get-FirstEnv @('ROUTER_PORT','ROUTER_HEALTH_PORT','HEALTH_PORT')) 'HealthPort' $HealthPort $DefaultPort
 $Route      = Resolve-StringConfig (Get-FirstEnv @('ROUTER_HEALTH_ROUTE','HEALTH_ROUTE')) 'HealthRoute' $HealthRoute $DefaultRoute
 $FallbackRt = Resolve-StringConfig (Get-FirstEnv @('ROUTER_HEALTHZ_ROUTE','ROUTER_FALLBACK_ROUTE','HEALTHZ_ROUTE')) 'FallbackRoute' $FallbackRoute $DefaultFallback
-$PgHost     = Resolve-StringConfig (Get-FirstEnv @('PGHOST','ROUTER_PG_HOST','PG_HOST')) 'PgHost' $PgHost $DefaultPgHost
-$PgPort     = Resolve-IntConfig    (Get-FirstEnv @('PGPORT','ROUTER_PG_PORT','PG_PORT')) 'PgPort' $PgPort $DefaultPgPort
+$PgHostEnv = Get-FirstEnv @('PGHOST','ROUTER_PG_HOST','PG_HOST')
+$PgPortEnv  = Get-FirstEnv @('PGPORT','ROUTER_PG_PORT','PG_PORT')
+$PgHost     = Resolve-StringConfig $PgHostEnv 'PgHost' $PgHost $DefaultPgHost
+$PgPort     = Resolve-IntConfig    $PgPortEnv  'PgPort' $PgPort $DefaultPgPort
+# Sprint 3: when neither explicit env nor -Param overrode host/port, derive them
+# from ROUTER_PG_URL / DATABASE_URL so the gate never silently probes the wrong
+# default 5434 while the router itself connects elsewhere.
+$PgSource = 'default:127.0.0.1:5434'
+if ($PgHostEnv -ne '' -or ($ScriptBound.ContainsKey('PgHost') -and $PgHost -ne '')) { $PgSource = 'explicit:PgHost' }
+if ($PgPortEnv -ne '' -or ($ScriptBound.ContainsKey('PgPort') -and [int]$PgPort -ne 0)) {
+  if ($PgSource -eq 'explicit:PgHost') { $PgSource = 'explicit:PgHost+PgPort' } else { $PgSource = 'explicit:PgPort' }
+}
+if ($PgSource.StartsWith('default')) {
+  $PgUrl = Get-FirstEnv @('ROUTER_PG_URL','DATABASE_URL')
+  if ($PgUrl -ne '' -and $PgUrl -match '://(?:[^@/]*@)?([^:/\s]+)(?::(\d+))?') {
+    $PgHost = $Matches[1]
+    if ($Matches[2]) { $PgPort = [int]$Matches[2] } else { $PgPort = 5432 }
+    $PgSource = 'pg-url:ROUTER_PG_URL/DATABASE_URL'
+  }
+}
+
+# Sprint 3 version single source: ROUTER_EXE_HEAD > VERSION file > git > unknown.
+function Get-VersionHead {
+  $e = Get-FirstEnv @('ROUTER_EXE_HEAD')
+  if ($e -ne '') { return @{ head = $e; source = 'env:ROUTER_EXE_HEAD' } }
+  $vf = Get-FirstEnv @('ROUTER_VERSION_FILE')
+  $candidates = @()
+  if ($vf -ne '') { $candidates += $vf }
+  if ($PSScriptRoot) { $candidates += (Join-Path $PSScriptRoot '..\VERSION') }
+  foreach ($c in $candidates) {
+    try {
+      $line = (Get-Content -LiteralPath $c -TotalCount 1 -ErrorAction Stop).Trim().ToLower()
+      if ($line -match '^[0-9a-f]{7,40}$') { return @{ head = $line; source = ('file:' + $c) } }
+    } catch {}
+  }
+  try {
+    $g = (git rev-parse --short HEAD 2>$null).Trim().ToLower()
+    if ($g -match '^[0-9a-f]{7,40}$') { return @{ head = $g; source = 'git:rev-parse' } }
+  } catch {}
+  return @{ head = 'unknown'; source = 'none' }
+}
+$Ver = Get-VersionHead
+$VersionHead = $Ver.head
+$VersionSource = $Ver.source
 $MissThreshold = Resolve-IntConfig (Get-FirstEnv @('ROUTER_MISS_THRESHOLD','MISS_THRESHOLD')) 'MissThreshold' $MissThreshold $DefaultMiss
 $CooldownMin   = Resolve-IntConfig (Get-FirstEnv @('ROUTER_COOLDOWN_MIN','COOLDOWN_MIN')) 'CooldownMin' $CooldownMin $DefaultCooldown
 $LogDir     = Resolve-StringConfig (Get-FirstEnv @('ROUTER_LOG_DIR','LOG_DIR')) 'LogDir' $LogDir $DefaultLogDir
@@ -115,9 +173,12 @@ if ($ShowConfig) {
   Write-Output ('FallbackUrl=' + $FallbackUrl)
   Write-Output ('PgHost=' + $PgHost)
   Write-Output ('PgPort=' + $PgPort)
+  Write-Output ('PgSource=' + $PgSource)
   Write-Output ('MissThreshold=' + $MissThreshold)
   Write-Output ('CooldownMin=' + $CooldownMin)
   Write-Output ('LogDir=' + $LogDir)
+  Write-Output ('VersionHead=' + $VersionHead)
+  Write-Output ('VersionSource=' + $VersionSource)
   exit 0
 }
 
@@ -166,7 +227,7 @@ if ($probe.responded) {
   $st.misses = 0
   $st.lastStatus = 'up'
   Save-State $st
-  Write-Log ('CHECK up route=' + $route + ' http=' + $probe.status + ' procs=' + $procs.Count + ' pid=' + $procIds + ' action=none')
+  Write-Log ('CHECK up route=' + $route + ' http=' + $probe.status + ' procs=' + $procs.Count + ' pid=' + $procIds + ' action=none head=' + $VersionHead)
   exit 0
 }
 
@@ -175,7 +236,7 @@ $st.misses = [int]$st.misses + 1
 if ($procs.Count -gt 0) {
   $st.lastStatus = 'proc-alive-unreachable'
   Save-State $st
-  Write-Log ('CHECK down route=' + $route + ' procs=' + $procs.Count + ' pid=' + $procIds + ' action=none-proc-exists ' + '(never spawn a second instance)')
+  Write-Log ('CHECK down route=' + $route + ' procs=' + $procs.Count + ' pid=' + $procIds + ' action=none-proc-exists head=' + $VersionHead + ' ' + '(never spawn a second instance)')
   exit 0
 }
 
@@ -184,7 +245,7 @@ try { $pgUp = [bool](Test-NetConnection -ComputerName $PgHost -Port $PgPort -Inf
 if (-not $pgUp) {
   $st.lastStatus = 'pg-down'
   Save-State $st
-  Write-Log ('CHECK down route=' + $route + ' misses=' + $st.misses + '/' + $MissThreshold + ' pg=' + $PgPort + ':down action=skip-start (backend missing)')
+  Write-Log ('CHECK down route=' + $route + ' misses=' + $st.misses + '/' + $MissThreshold + ' pg=' + $PgHost + ':' + $PgPort + ':down(' + $PgSource + ') action=skip-start (backend missing) head=' + $VersionHead)
   exit 0
 }
 
@@ -195,13 +256,13 @@ if ($st.lastStart) {
 if ($st.misses -lt $MissThreshold) {
   $st.lastStatus = 'down-wait'
   Save-State $st
-  Write-Log ('CHECK down route=' + $route + ' misses=' + $st.misses + '/' + $MissThreshold + ' pg=up action=wait')
+  Write-Log ('CHECK down route=' + $route + ' misses=' + $st.misses + '/' + $MissThreshold + ' pg=' + $PgHost + ':' + $PgPort + ':up(' + $PgSource + ') action=wait head=' + $VersionHead)
   exit 0
 }
 if (-not $cool) {
   $st.lastStatus = 'cooldown'
   Save-State $st
-  Write-Log ('CHECK down route=' + $route + ' misses=' + $st.misses + ' pg=up action=cooldown lastStart=' + $st.lastStart)
+  Write-Log ('CHECK down route=' + $route + ' misses=' + $st.misses + ' pg=' + $PgHost + ':' + $PgPort + ':up(' + $PgSource + ') action=cooldown lastStart=' + $st.lastStart + ' head=' + $VersionHead)
   exit 0
 }
 try {
@@ -210,11 +271,11 @@ try {
   $st.lastStart = (Get-Date -Format 'o')
   $st.lastStatus = 'started'
   Save-State $st
-  Write-Log ('CHECK down route=' + $route + ' pg=up action=START dispatched pid=' + $proc.Id + ' exe=' + $Exe + ' args=serve (port from router config; this exe does not accept --port)')
+  Write-Log ('CHECK down route=' + $route + ' pg=' + $PgHost + ':' + $PgPort + ':up(' + $PgSource + ') action=START dispatched pid=' + $proc.Id + ' exe=' + $Exe + ' args=serve head=' + $VersionHead + ' (port from router config; this exe does not accept --port)')
   exit 0
 } catch {
   $st.lastStatus = 'start-failed'
   Save-State $st
-  Write-Log ('CHECK down route=' + $route + ' pg=up action=START-FAILED ' + $_.Exception.Message)
+  Write-Log ('CHECK down route=' + $route + ' pg=' + $PgHost + ':' + $PgPort + ':up(' + $PgSource + ') action=START-FAILED head=' + $VersionHead + ' ' + $_.Exception.Message)
   exit 1
 }

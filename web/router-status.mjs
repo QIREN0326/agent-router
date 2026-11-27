@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createPgClient } from '../core/board-pg.mjs';
+import { versionSnapshot } from '../lib/version.mjs';
 import { loadConfig, route, dispatchByRoute, DEFAULT_STATE_DIR } from '../core/magpie-route.mjs';
 import { renderOps, renderDelivery, renderPortal, renderSettings } from './router-pages.mjs';
 import { SettingsStore } from '../core/settings-store.mjs';
@@ -129,12 +130,20 @@ export async function collectTicket(id, { client = null, spanPath = null } = {})
   }
 }
 
-export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false } = {}) {
+// Sprint 3 版本单源：调用方可显式传入 buildHead/buildHeadSource/builtAt
+//（exe 侧已按 env > VERSION 解析好）；不传则本模块按同一优先级自解析，
+//保证 /health 与 `version` 命令永远同源。
+export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false, buildHead = null, buildHeadSource = null, builtAt = null } = {}) {
   const listenPort = port != null ? Number(port) : Number(process.env.ROUTER_STATUS_PORT || DEFAULT_PORT);
   const lastRoutes = [];   // MAG-2：内存环，最近 20 条 route 决策（volatile，重启清空）
   // L23：PG client 放 holder，reload 重建时整体替换 —— 下面既有闭包引用自动指向新连接
   const pgHolder = { client };
   const getClient = () => pgHolder.client;
+  // Sprint 3：版本快照单源 —— 显式传入优先，否则按 env > VERSION 文件自解析。
+  const _snap = (buildHead && buildHeadSource)
+    ? { head: buildHead, head_source: buildHeadSource, built_at: builtAt || 'unknown' }
+    : versionSnapshot();
+  const versionInfo = { head: _snap.head, head_source: _snap.head_source, built_at: _snap.built_at };
   // L27：启动期降级原因。pg 后端正常 => null；零桩 => 短原因串（reload 重建成功后置 null）。
   let bootDegradeReason = client?.isStub ? (degradedReason || 'degraded') : null;
   const ownsSettings = !settings;
@@ -290,12 +299,14 @@ export function createStatusServer({ client = null, spanPath = null, port = null
 
     // R5：常驻活验探针（不查库，永远 200；用于 /health 探活）
     // L27：新增 degraded_reason（pg 正常 => null；零桩 => 短原因串）与 strict_pg（启动开关回显）
+    // Sprint 3：新增 head/built_at/head_source（版本单源，与 version 命令同源，可对账 git HEAD）
     if (u.pathname === '/health') {
       sendJson(200, {
         ok: true, service: 'router', at: new Date().toISOString(), pid: process.pid,
         backend: getClient()?.isStub ? 'zero-stub' : (getClient() ? 'pg' : 'zero-stub'), pages: pagesOn,
         degraded_reason: getClient()?.isStub ? (bootDegradeReason || 'degraded') : null,
-        strict_pg: !!strictPg
+        strict_pg: !!strictPg,
+        ...versionInfo
       });
       return;
     }

@@ -61,7 +61,11 @@ const rowToMessage = row => row && ({
 
 /** 懒加载默认驱动；连接串只从 env 读，绝不内置口令 */
 export async function createPgClient(connectionString = process.env.ROUTER_PG_URL || process.env.DATABASE_URL) {
-  if (!connectionString) throw new Error('缺少 PG 连接串：请设置 ROUTER_PG_URL 或 DATABASE_URL');
+  // Sprint 3 PG 默认行为（显式、可覆盖）：无连接串一律抛错，绝不静默连任何默认
+  // 端口。调用方二选一：(1) 设 ROUTER_PG_URL / DATABASE_URL；(2) 显式注入 client；
+  // (3) exe/面板场景走零值只读桩（bin/router-exe.mjs makeClient，非本函数）。
+  // 覆盖记录见 docs/prod-version-pg.md。
+  if (!connectionString) throw new Error('缺少 PG 连接串：请设置 ROUTER_PG_URL 或 DATABASE_URL（无默认值，不连 5432/5434；只读零桩场景请走 exe 的 pg_url 为空分支）');
   let pg;
   try {
     pg = await import('pg');
