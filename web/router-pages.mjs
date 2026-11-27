@@ -18,6 +18,10 @@ const SHARED_CSS = `
   input,button{background:#0b0d11;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
   button{cursor:pointer}button:hover{border-color:#3b4250}
   .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  /* L31b: 派单进度条（按 ticket 维度；真值=ticket status/claim_state，不是 agent_status） */
+  .bar{height:6px;background:#0b0d11;border-radius:4px;overflow:hidden;margin-top:4px;min-width:90px}
+  .bar>i{display:block;height:100%;background:var(--ok)}.bar>i.warn{background:var(--warn)}.bar>i.bad{background:var(--bad)}
+  tr[data-ticket]{cursor:pointer}
 `;
 const page = (title, body) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -53,6 +57,11 @@ export function renderOps(data = {}) {
       <h2>事件流 · 最近 50</h2>
       <table><thead><tr><th>Seq</th><th>类型</th><th>Actor</th><th>时间</th></tr></thead><tbody id="ops-events"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody></table>
     </section>
+    <section data-panel="ops-progress">
+      <h2>派单进度 · tickets（A 案：按 ticket 维度；POST /api/dispatch 回包无关联键，不追踪单次派发）</h2>
+      <table><thead><tr><th>Ticket</th><th>标题</th><th>状态 / Claim</th><th>进度</th><th>Checkout / Execution Run</th><th>起止时间</th></tr></thead><tbody id="ops-progress"><tr><td colspan="6" class="muted">加载中…</td></tr></tbody></table>
+      <div id="ops-progress-detail" class="row"><span class="muted">点任意行看时间线（GET /api/ticket，只读）</span></div>
+    </section>
     <section data-panel="ops-groups">
       <h2>路由分组 · groups（真源=magpie providers.json）</h2>
       <table><thead><tr><th>组</th><th>routing</th><th>成员顺序</th></tr></thead><tbody id="ops-groups">${groupRows}</tbody></table>
@@ -77,8 +86,36 @@ export function renderOps(data = {}) {
           $('ops-breaker').className = 'n ' + (d.halted ? 'bad' : 'ok');
           $('ops-tickets').innerHTML = (d.tickets||[]).map(t => '<tr><td>T'+esc(t.id)+'</td><td>'+esc(t.title)+'</td><td>'+esc(t.assignee)+'</td><td>'+esc(t.status)+'</td></tr>').join('') || '<tr><td colspan="4" class="muted">无 open ticket</td></tr>';
           $('ops-events').innerHTML = (d.events||[]).map(e => '<tr><td>'+esc(e.seq)+'</td><td>'+esc(e.event_type)+'</td><td>'+esc(e.actor)+'</td><td>'+esc(e.created_at)+'</td></tr>').join('') || '<tr><td colspan="4" class="muted">无事件</td></tr>';
+          // L31b：前端投影进度条（真值=status/claim_state；agent_status 常态误报，故不采信）
+          const proj = t => {
+            const s = String(t.status || ''), c = String(t.claim_state || '');
+            if (s === 'failed') return { pct: 100, tone: 'bad', label: 'failed' };
+            if (s === 'done' || c === 'COMPLETED') return { pct: 100, tone: '', label: 'completed' };
+            if (c === 'HANDED_OFF') return { pct: 80, tone: 'warn', label: 'handed_off' };
+            if (s === 'in_progress' || c === 'CLAIMED') return { pct: 50, tone: '', label: 'running' };
+            if (s === 'stalled' || c === 'STEALABLE') return { pct: 30, tone: 'warn', label: 'stalled' };
+            return { pct: 10, tone: 'warn', label: 'queued' };
+          };
+          $('ops-progress').innerHTML = (d.tickets||[]).map(t => {
+            const p = proj(t);
+            return '<tr data-ticket="T'+esc(t.id)+'"><td><code>T'+esc(t.id)+'</code></td><td>'+esc(t.title)+'</td><td>'+esc(p.label)+' / '+esc(t.claim_state||'')+'</td>'
+              + '<td><div class="bar"><i class="'+p.tone+'" style="width:'+p.pct+'%"></i></div><span class="muted">'+p.pct+'%</span></td>'
+              + '<td><code>'+esc(t.checkout_run_id||'–')+'</code> / <code>'+esc(t.execution_run_id||'–')+'</code></td>'
+              + '<td>'+esc(t.started_at||'–')+' → '+esc(t.finished_at||'–')+'</td></tr>';
+          }).join('') || '<tr><td colspan="6" class="muted">无 open ticket</td></tr>';
         }catch(e){ document.querySelector('main').insertAdjacentHTML('beforeend','<section class="bad">加载失败：'+esc(e.message)+'</section>'); }
       }
+      $('ops-progress').addEventListener('click', async e => {
+        const tr = e.target.closest('tr[data-ticket]');
+        if (!tr) return;
+        const id = tr.dataset.ticket;
+        try{
+          const d2 = await (await fetch('/api/ticket?id=' + encodeURIComponent(id), { method: 'GET' })).json();
+          const ev = (d2.events||[]).map(x => '<li><code>'+esc(x.event_type)+'</code> <span class="muted">'+esc(x.created_at)+'</span></li>').join('');
+          const sp = (d2.spans||[]).map(x => '<li><code>'+esc(x.span_id)+'</code> '+esc(x.verdict)+' · '+esc(x.ms)+'ms</li>').join('');
+          $('ops-progress-detail').innerHTML = '<b>'+esc(id)+'</b><div style="width:100%"><h3>Events</h3><ul>'+(ev||'<li class="muted">无</li>')+'</ul><h3>Spans</h3><ul>'+(sp||'<li class="muted">无</li>')+'</ul></div>';
+        }catch(err){ $('ops-progress-detail').textContent = '加载失败：' + err.message; }
+      });
       load();
     </script>`);
 }

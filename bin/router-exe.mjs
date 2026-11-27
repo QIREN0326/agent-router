@@ -11,8 +11,8 @@ const path = require('node:path');
 const http = require('node:http');
 const { pathToFileURL } = require('node:url');
 
-const BUILD_HEAD = process.env.ROUTER_EXE_HEAD || '021c936';
-const BUILD_TIME = process.env.ROUTER_EXE_BUILT_AT || '2026-11-08T05:20:00Z';
+const BUILD_HEAD = process.env.ROUTER_EXE_HEAD || 'eadd042';
+const BUILD_TIME = process.env.ROUTER_EXE_BUILT_AT || '2026-11-26T07:20:00Z';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'router');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'router-config.json');
@@ -59,9 +59,22 @@ function zeroClient() {
   };
 }
 
-async function makeClient(cfg) {
+// L27：降级原因短串（供 /health 的 degraded_reason 暴露）。
+// 纪律：只带错误消息首行且截断 200 字，禁带 pg_url / 口令 —— 本文件不把连接串写进任何输出。
+let lastDegradeReason = null;
+function degradeReason(e, kind) {
+  const msg = String((e && e.message) || e || '').split(/\r?\n/)[0].slice(0, 200);
+  return (kind ? kind + ': ' : '') + (msg || 'unknown');
+}
+
+async function makeClient(cfg, { strict = false } = {}) {
+  lastDegradeReason = null;
   if (!cfg.pg_url) {
+    lastDegradeReason = 'pg_url-empty: pg_url 未配置（' + CONFIG_PATH + '），零值只读桩代替';
     console.error('note: pg_url 为空，使用零值只读桩（/ 返回 200，计数为 0）');
+    if (strict) {
+      throw new Error('strict-pg: pg_url 为空（' + CONFIG_PATH + '）—— 拒绝零桩启动');
+    }
     return zeroClient();
   }
   try {
@@ -71,9 +84,59 @@ async function makeClient(cfg) {
     await client.connect();
     return client;
   } catch (e) {
-    console.error('warn: PG 连接失败，降级零值只读桩: ' + (e?.message || e));
+    lastDegradeReason = degradeReason(e, 'pg-connect-failed');
+    console.error('warn: PG 连接失败，内存后端兜底（零值只读桩）：' + (e?.message || e));
+    if (strict) throw new Error('PG connect failed: ' + (e?.message || e));
     return zeroClient();
   }
+}
+
+// L23: 把 stdout/stderr 双写到 <exeDir>/logs/router-<port>.log（按大小轮转，默认 5MB）。
+// 写在本文件内，SEA assets 清单不动；只落 exe 所在盘，禁写 C 盘。
+function logLimitBytes() {
+  const n = Number(process.env.ROUTER_LOG_MAX_BYTES || 0);
+  return Number.isFinite(n) && n >= 1024 ? Math.floor(n) : 5 * 1024 * 1024;
+}
+
+function installFileTee(port) {
+  const dir = path.join(exeDir(), 'logs');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'router-' + port + '.log');
+  const limit = logLimitBytes();
+  let bytes = 0;
+  try { bytes = fs.statSync(file).size; } catch { bytes = 0; }
+  let stream = fs.createWriteStream(file, { flags: 'a' });
+  stream.on('error', () => {});
+  const rotate = () => {
+    try {
+      stream.end();
+      const prev = file + '.1';
+      try { fs.rmSync(prev, { force: true }); } catch {}
+      try { fs.renameSync(file, prev); } catch {}
+      stream = fs.createWriteStream(file, { flags: 'a' });
+      stream.on('error', () => {});
+      bytes = 0;
+    } catch {}
+  };
+  const sink = chunk => {
+    try {
+      stream.write(chunk);
+      bytes += Buffer.byteLength(chunk);
+      if (bytes >= limit) rotate();
+    } catch {}
+  };
+  const tee = name => {
+    const target = process[name];
+    const orig = target.write.bind(target);
+    target.write = function (chunk, enc, cb) {
+      if (typeof chunk === 'string' || Buffer.isBuffer(chunk)) sink(chunk);
+      return orig(chunk, enc, cb);
+    };
+  };
+  tee('stdout');
+  tee('stderr');
+  process.on('exit', () => { try { stream.end(); } catch {} });
+  return file;
 }
 
 function exeDir() {
@@ -92,6 +155,14 @@ const SEA_ASSETS = [
   'core/l2-wireup.mjs',
   'core/intel.mjs',
   'core/run-store.mjs',
+  // L14: L13 给 router-status 新增了 concurrency / provider-registry-v2 / herdr / thread / policy-gate / pane-lease 依赖，
+  // 未同步进 SEA assets 会导致 exe 启动即 ERR_MODULE_NOT_FOUND；此处按静态依赖闭包补齐。
+  'core/concurrency.mjs',
+  'core/provider-registry-v2.mjs',
+  'lib/herdr.mjs',
+  'lib/thread.mjs',
+  'lib/policy-gate.mjs',
+  'core/pane-lease.mjs',
   'core/agent-providers.json'
 ];
 
@@ -131,10 +202,11 @@ function findStatusModule() {
   throw new Error('找不到 web/router-status.mjs（已试: ' + candidates.join(' | ') + '）');
 }
 
-async function cmdServe() {
+async function cmdServe(strict = false) {
   const cfg = validateConfig(ensureConfig());
+  const logFile = installFileTee(cfg.port);   // L23: stdout/stderr 落盘
   const mod = await import(pathToFileURL(findStatusModule()).href);
-  const client = await makeClient(cfg);
+  const client = await makeClient(cfg, { strict });
   // L2 接线就绪自检：模块随 SEA 内嵌，这里只验证可载入并报告闸门/后端（状态服务不派发任务）
   let l2line;
   try {
@@ -145,13 +217,20 @@ async function cmdServe() {
     l2line = `[l2] wireup load-failed: ${e?.message || e}`;
   }
   console.log(l2line);
-  const srv = mod.createStatusServer({ client, port: cfg.port });
+  const srv = mod.createStatusServer({
+    client, port: cfg.port,
+    reconnect: c => makeClient(c, { strict: true }),
+    // L27：启动期降级原因（零桩时非空；pg 正常时为 null）；reload 重建成功后置 null
+    degradedReason: client?.isStub ? (lastDegradeReason || 'degraded') : null,
+    strictPg: strict
+  });
   await new Promise((resolve, reject) => {
     srv.once('error', reject);
     srv.listen(cfg.port, '127.0.0.1', resolve);
   });
   console.log('router serving on http://127.0.0.1:' + cfg.port + '/');
   console.log('config: ' + CONFIG_PATH);
+  console.log('log: ' + logFile);
   // 常驻：只有 close/信号才返回，防止 main().then(process.exit) 立刻退出
   await new Promise(resolve => {
     const shutdown = () => { try { srv.close(() => resolve(0)); } catch { resolve(0); } };
@@ -194,13 +273,19 @@ function cmdVersion() {
 }
 
 async function main(argv) {
-  const cmd = (argv[2] || 'serve').toLowerCase();
-  if (cmd === 'serve' || cmd === 'start' || cmd === 'run') return cmdServe();
+  // L27：--strict-pg 是 serve 的修饰开关，可从任意位置取（agent-router 调用方习惯把开关放命令后面）。
+  // 注意：只剔除这一个开关，其余参数保持原解析顺序（--help/-v 仍走旧分支；
+  // 实测曾有实现用「首个非 - 开头」取命令，导致 `--help` 被误判落到 serve）。
+  const strictPg = argv.slice(2).some(a => a === '--strict-pg');
+  const rest = argv.slice(2).filter(a => a !== '--strict-pg');
+  const cmd = (rest[0] || 'serve').toLowerCase();
+  if (cmd === 'serve' || cmd === 'start' || cmd === 'run') return cmdServe(strictPg);
   if (cmd === 'status') return cmdStatus();
   if (cmd === 'version' || cmd === '--version' || cmd === '-v') return cmdVersion();
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log('usage: router.exe [serve|status|version]');
+    console.log('usage: router.exe [serve|status|version] [--strict-pg]');
     console.log('  serve    listen on http://127.0.0.1:<port>/ (default)');
+    console.log('  --strict-pg  PG 连接失败/未配置 pg_url 时直接退出（exit 1）而非零桩兜底');
     console.log('  status   GET / and print the response');
     console.log('  version  print fork HEAD + build time');
     console.log('config: ' + CONFIG_PATH);

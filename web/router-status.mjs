@@ -70,8 +70,9 @@ export async function collectOps({ client = null } = {}) {
   const own = !client;
   const db = client || await createPgClient();
   try {
+    // L31b（A 案）：ticket 行追加 claim_state / 双锁 runId / 起止时间，供统一调度页投影进度条（纯追加，旧键不变）
     const [tickets, events, guards, halts] = await Promise.all([
-      db.query("SELECT id,title,assignee,status FROM router_tickets WHERE status IN ('pending','in_progress') ORDER BY id LIMIT 50"),
+      db.query("SELECT id,title,assignee,status,claim_state,checkout_run_id,execution_run_id,started_at,finished_at FROM router_tickets WHERE status IN ('pending','in_progress') ORDER BY id LIMIT 50"),
       db.query('SELECT seq,event_type,actor,created_at FROM router_task_events ORDER BY seq DESC LIMIT 50'),
       db.query("SELECT count(*) AS n FROM router_task_events WHERE event_type='guard:blocked' AND created_at > now() - interval '24 hours'"),
       db.query("SELECT count(*) AS n FROM router_task_events WHERE event_type='guard:blocked' AND payload->>'guard'='halt' AND created_at > now() - interval '1 hour'")
@@ -128,11 +129,17 @@ export async function collectTicket(id, { client = null, spanPath = null } = {})
   }
 }
 
-export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null } = {}) {
+export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false } = {}) {
   const listenPort = port != null ? Number(port) : Number(process.env.ROUTER_STATUS_PORT || DEFAULT_PORT);
   const lastRoutes = [];   // MAG-2：内存环，最近 20 条 route 决策（volatile，重启清空）
+  // L23：PG client 放 holder，reload 重建时整体替换 —— 下面既有闭包引用自动指向新连接
+  const pgHolder = { client };
+  const getClient = () => pgHolder.client;
+  // L27：启动期降级原因。pg 后端正常 => null；零桩 => 短原因串（reload 重建成功后置 null）。
+  let bootDegradeReason = client?.isStub ? (degradedReason || 'degraded') : null;
+  const ownsSettings = !settings;
   const settingsStore = settings || new SettingsStore({
-    client: client?.isStub ? null : client,
+    client: getClient()?.isStub ? null : getClient(),
     seats: (() => { try { const doc = loadConfig(providersPath()); return Array.isArray(doc.seats) ? doc.seats : Object.keys(doc.seats || {}); } catch { return []; } })()
   });
   const server = http.createServer(async (req, res) => {
@@ -196,7 +203,48 @@ export function createStatusServer({ client = null, spanPath = null, port = null
           const doc = loadConfig(providersPath());
           const cfg = readJsonFile(routerConfigPath(), null);
           if (cfg === null) throw new Error('router-config.json 不可解析: ' + routerConfigPath());
-          sendJson(200, { reloaded: true, groups: Object.keys(doc.groups).length, at: new Date().toISOString() });
+          // L23：reload 真重建 PG client（切后端）—— 先建新，成功后才关旧；失败保持旧连接并 500 说明原因
+          let switched = null;
+          if (typeof reconnect === 'function') {
+            let next;
+            try {
+              next = await reconnect(cfg);
+            } catch (e) {
+              sendJson(500, {
+                reloaded: false,
+                previous_kept: true,
+                backend: getClient()?.isStub ? 'zero-stub' : (getClient() ? 'pg' : 'zero-stub'),
+                error: 'PG 重建失败，已保持旧连接：' + (e?.message || String(e))
+              });
+              return;
+            }
+            const old = getClient();
+            pgHolder.client = next;
+            if (ownsSettings) {
+              settingsStore.client = next?.isStub ? null : (next || null);
+              settingsStore.schemaReady = false;
+              settingsStore.degradedReason = null;
+              settingsStore.backend = settingsStore.client ? 'pg' : 'memory';
+            }
+            switched = {
+              from: old?.isStub ? 'zero-stub' : (old ? 'pg' : 'none'),
+              to: next?.isStub ? 'zero-stub' : (next ? 'pg' : 'none'),
+              old_closed: false
+            };
+            // L27：重建成功且拿到真后端 => 降级原因清除；仍是零桩则保留/更新原因
+            bootDegradeReason = next?.isStub ? (bootDegradeReason || 'degraded') : null;
+            if (old && old !== next && typeof old.end === 'function') {
+              try { await old.end(); switched.old_closed = true; } catch (e) { switched.old_close_error = e?.message || String(e); }
+            }
+          }
+          sendJson(200, {
+            reloaded: true,
+            groups: Object.keys(doc.groups).length,
+            at: new Date().toISOString(),
+            backend: getClient()?.isStub ? 'zero-stub' : (getClient() ? 'pg' : 'zero-stub'),
+            client_rebuilt: !!switched,
+            ...(switched ? { switch: switched } : {})
+          });
         } catch (e) {
           sendJson(503, { reloaded: false, error: e?.message || String(e) });
         }
@@ -241,10 +289,13 @@ export function createStatusServer({ client = null, spanPath = null, port = null
     };
 
     // R5：常驻活验探针（不查库，永远 200；用于 /health 探活）
+    // L27：新增 degraded_reason（pg 正常 => null；零桩 => 短原因串）与 strict_pg（启动开关回显）
     if (u.pathname === '/health') {
       sendJson(200, {
         ok: true, service: 'router', at: new Date().toISOString(), pid: process.pid,
-        backend: client?.isStub ? 'zero-stub' : (client ? 'pg' : 'zero-stub'), pages: pagesOn
+        backend: getClient()?.isStub ? 'zero-stub' : (getClient() ? 'pg' : 'zero-stub'), pages: pagesOn,
+        degraded_reason: getClient()?.isStub ? (bootDegradeReason || 'degraded') : null,
+        strict_pg: !!strictPg
       });
       return;
     }
@@ -306,10 +357,14 @@ export function createStatusServer({ client = null, spanPath = null, port = null
         res.end(JSON.stringify({ ok: false, error: e?.message || String(e), spans_24h: spans24h(spanFile(spanPath)) }));
       }
     };
-    if (u.pathname === '/api/ops') return json(() => collectOps({ client }));
+    // L31b（A 案）：/api/ops 追加 routing.last_routes（内存环，进程重启清零）；不新增写端点、不改既有键
+    if (u.pathname === '/api/ops') return json(async () => {
+      const d = await collectOps({ client: getClient() });
+      return { ...d, routing: { last_routes: lastRoutes.slice(), volatile: true } };
+    });
     if (u.pathname === '/api/settings') return json(() => settingsStore.read());
     if (u.pathname === '/api/delivery') return json(() => collectDelivery({ spanPath }));
-    if (u.pathname === '/api/ticket') return json(() => collectTicket(u.searchParams.get('id'), { client, spanPath }));
+    if (u.pathname === '/api/ticket') return json(() => collectTicket(u.searchParams.get('id'), { client: getClient(), spanPath }));
     if (u.pathname !== '/') {
       res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'not found' }));
@@ -323,7 +378,7 @@ export function createStatusServer({ client = null, spanPath = null, port = null
       return;
     }
     return json(async () => ({
-      ...(await collectStatus({ client, spanPath })),
+      ...(await collectStatus({ client: getClient(), spanPath })),
       routing: { last_routes: lastRoutes.slice(), volatile: true }
     }));
   });

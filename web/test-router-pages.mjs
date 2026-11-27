@@ -47,7 +47,7 @@ test('三路由 200 + 关键 DOM 钩子', async () => {
   const { srv, base } = await start({ spanPath: spanFile });
   try {
     const expects = {
-      '/router-ops': ['data-panel="ops"', 'id="ops-tickets"', 'id="ops-events"', 'id="ops-guards"', 'id="ops-breaker"'],
+      '/router-ops': ['data-panel="ops"', 'id="ops-tickets"', 'id="ops-events"', 'id="ops-guards"', 'id="ops-breaker"', 'data-panel="ops-progress"', 'id="ops-progress"', 'id="ops-progress-detail"'],
       '/router-delivery': ['data-panel="delivery-spans"', 'id="delivery-spans"', 'id="ticket-id"', 'id="delivery-timeline"'],
       '/router-portal': ['data-panel="portal"', 'id="portal-open"', 'id="portal-events"', 'id="portal-spans"', 'id="portal-guards"']
     };
@@ -72,6 +72,8 @@ test('只读数据接口：/api/ops · /api/delivery · /api/ticket', async () =
     assert.equal(ops.tickets.length, 1);
     assert.equal(ops.guards_triggered, 3);
     assert.equal(ops.halted, false);
+    assert.ok(Array.isArray(ops.routing?.last_routes), '/api/ops must expose routing.last_routes');
+    assert.equal(ops.routing.volatile, true);
 
     const del = await (await fetch(base + '/api/delivery')).json();
     assert.equal(del.spans.length, 2);
@@ -118,6 +120,45 @@ test('ROUTER_PAGES=off：三路由 404；POST 仍 405', async () => {
     assert.equal(p.status, 405);
   } finally {
     if (prev === undefined) delete process.env.ROUTER_PAGES; else process.env.ROUTER_PAGES = prev;
+    await new Promise(r => srv.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('L31b · /api/ops 新列透传 + 统一进度页 SSR 钩子（A 案）', async () => {
+  const { dir, spanFile } = setup();
+  const rich = {
+    async query(sql) {
+      if (sql.includes('FROM router_tickets WHERE status IN')) return { rows: [{
+        id: 9, title: '统一调度', assignee: 'worker', status: 'in_progress',
+        claim_state: 'CLAIMED', checkout_run_id: 'r-checkout-9', execution_run_id: 'r-exec-9',
+        started_at: '2026-11-27T01:00:00Z', finished_at: null
+      }] };
+      if (sql.includes('FROM router_tickets ORDER BY id')) return { rows: [] };
+      if (sql.includes('ORDER BY seq DESC')) return { rows: [] };
+      if (sql.includes("payload->>'guard'")) return { rows: [{ n: '0' }] };
+      if (sql.includes("event_type='guard:blocked'")) return { rows: [{ n: '0' }] };
+      throw new Error('unhandled SQL: ' + sql.slice(0, 60));
+    }
+  };
+  const srv = createStatusServer({ client: rich, port: 0, spanPath: spanFile });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const ops = await (await fetch(base + '/api/ops')).json();
+    const t = ops.tickets[0];
+    assert.equal(t.claim_state, 'CLAIMED');
+    assert.equal(t.checkout_run_id, 'r-checkout-9');
+    assert.equal(t.execution_run_id, 'r-exec-9');
+    assert.equal(t.started_at, '2026-11-27T01:00:00Z');
+    assert.ok('finished_at' in t);
+    assert.ok(Array.isArray(ops.routing.last_routes));
+
+    const html = await (await fetch(base + '/router-ops')).text();
+    for (const hook of ['data-panel="ops-progress"', 'id="ops-progress"', 'claim_state', 'checkout_run_id', "/api/ticket?id=", 'style="width:']) {
+      assert.ok(html.includes(hook), 'router-ops missing ' + hook);
+    }
+  } finally {
     await new Promise(r => srv.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
