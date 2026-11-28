@@ -197,7 +197,22 @@ if ($ShowConfig) {
 
 if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Force -Path $LogDir | Out-Null }
 
+# Sprint 9 log rotation: 5MB cap (same as exe installFileTee default) — .log.1 keeps last gen.
+function Rotate-LogIfNeeded {
+  try {
+    $limit = 5242880
+    try { $e = [Environment]::GetEnvironmentVariable('ROUTER_WATCHDOG_LOG_MAX_BYTES'); if ($e -ne '' -and $e -ne $null) { $n = 0; if ([int]::TryParse($e, [ref]$n) -and $n -ge 1024) { $limit = $n } } } catch {}
+    $f = Get-Item -LiteralPath $LogFile -ErrorAction Stop
+    if ($f.Length -ge $limit) {
+      $prev = $LogFile + '.1'
+      try { Remove-Item -LiteralPath $prev -Force -ErrorAction SilentlyContinue } catch {}
+      try { Rename-Item -LiteralPath $LogFile -NewName ([IO.Path]::GetFileName($prev)) -ErrorAction Stop } catch {}
+    }
+  } catch {}
+}
+
 function Write-Log([string]$m) {
+  Rotate-LogIfNeeded
   $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m
   Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8
 }

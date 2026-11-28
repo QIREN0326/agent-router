@@ -160,3 +160,26 @@ node --test lib/test-version-pg.mjs
   为跨进程并发写文件测试，满载时有极低概率一次抖动
  （如 `119 !== 120`）；单跑 `node --test web/test.mjs` 重验，
   通过即非回归（已连续 3 次单跑全绿），勿动 `lib/store.mjs` 锁逻辑。
+
+## 6. 计划任务闭环（Sprint 9：XML / 软链 / 日志轮转）
+
+任务 `RouterProdWatchdog`（LogonTrigger + TimeTrigger，每 5 分钟探活
+`http://127.0.0.1:3931/health`）。重建三命令（按序，任一机器 2 分钟闭环）：
+
+```powershell
+cd D:\HermesData\agent-router-fork
+# ① 导出审计（只读，更新 XML 快照；脱敏占位符 __SCHED_USER_ID__ 保留）
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Export-ScheduledTask -TaskName RouterProdWatchdog"
+# ② 稳定软链（默认硬链回退；升级 exe 后重跑一次即切换）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\New-RouterProdSymlink.ps1 -Target router-l17.exe
+# ③ 重建任务（XML 导入，幂等；只改任务定义，不碰运行中 pid；先 DryRun 也行）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Register-RouterProdWatchdog.ps1 -WhatIfDryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Register-RouterProdWatchdog.ps1
+```
+
+- `scripts/router-prod-watchdog.xml`：脱敏快照（`__SCHED_USER_ID__` 占位），审计/重建源；
+- `dist/router-prod.exe`：稳定路径（本机 gitignored；升级只改它指向的版本 exe）；
+- 日志轮转：watchdog `.log` 5MB 转 `.log.1`（`ROUTER_WATCHDOG_LOG_MAX_BYTES` 可调），
+  与 exe `router-<port>.log` 同口径；
+- 红线：重建任务≠重启 prod；`START` 只在连续 Miss 且 PG 通且冷却过后才发生，
+  绝不 `kill` 现有 pid（`action=none-proc-exists` 兜底）。

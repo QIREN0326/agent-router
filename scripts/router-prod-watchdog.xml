@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!-- OWNER: FACTORY
+  Sprint 9: RouterProdWatchdog 计划任务导出快照（审计/重建用）。
+  来源：Export-ScheduledTask -TaskName RouterProdWatchdog（2026-11-28 导出后脱敏）。
+  脱敏项：Principals/UserId 与 LogonTrigger/UserId 的本机 SID/账户名已替换为占位符，
+  重建时由 scripts/Register-RouterProdWatchdog.ps1 填入当前用户（Register-ScheduledTask -User）。
+  Description 已按 Sprint 9 更新为 dist\router-l17.exe（稳定软链 dist\router-prod.exe
+  见 scripts/New-RouterProdSymlink.ps1，下次 exe 升级随切换；见 docs/smoke.md §6）。
+  直接导入前先替换 __SCHED_USER_ID__ 为实际账户（如 QIREN\QIREN），或走重建脚本（推荐）。 -->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>FACTORY</Author>
+    <Description>Sprint9 RouterProd watchdog: LogonTrigger + 5-min repetition (plus a TimeTrigger repetition so it also runs in the current session); probe http://127.0.0.1:3931/health; if unreachable twice and PG up, start dist\router-l17.exe serve hidden; log to logs\router-prod-watchdog.log (5MB rotation).</Description>
+    <URI>\RouterProdWatchdog</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <UserId>__SCHED_USER_ID__</UserId>
+      <LogonType>InteractiveToken</LogonType>
+    </Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Hidden>true</Hidden>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+  </Settings>
+  <Triggers>
+    <LogonTrigger>
+      <Repetition>
+        <Interval>PT5M</Interval>
+      </Repetition>
+      <UserId>__SCHED_USER_ID__</UserId>
+    </LogonTrigger>
+    <TimeTrigger>
+      <StartBoundary>2026-11-26T10:02:49</StartBoundary>
+      <Repetition>
+        <Interval>PT5M</Interval>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\HermesData\agent-router-fork\scripts\router-prod-watchdog.ps1"</Arguments>
+      <WorkingDirectory>D:\HermesData\agent-router-fork\scripts</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
