@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './server.mjs';
+import { createStatusServer } from './router-status.mjs';
 import {
   AGENT_ORDER, AGENTS, MAIN_TRACK, STATUS, TOKENS,
   agentMeta, taskStatus, reportStatus, snapshotFrom, countsOf, timeDomain, pickRun, capsuleText, newReplies, replyKey,
@@ -254,5 +255,99 @@ test('零写静态检查：大盘文件无表单、无写方法取数', () => {
   const page = fs.readFileSync(new URL('../web/public/router-board-page.mjs', import.meta.url), 'utf8');
   for (const m of page.matchAll(/fetch\(([^)]*)\)/g)) {
     assert.ok(!/method\s*:/i.test(m[1]), `页面 fetch 不应带 method：${m[1].slice(0, 60)}`);
+  }
+});
+
+/* ---------------- HTTP：exe 走 createStatusServer（L19 修复路径） ---------------- */
+function statusFixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'router-board-status-'));
+  const dataDir = path.join(root, 'data');
+  const runDir = path.join(dataDir, 'web-fixture-1');
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, 'run.json'), JSON.stringify({
+    id: 'web-fixture-1', goal: '大盘只读冒烟', mode: 'goal', status: 'finished',
+    settings: detail().settings, startedAt: 1700000000000
+  }));
+  fs.writeFileSync(path.join(runDir, 'board.json'), JSON.stringify(board()));
+  const srv = createStatusServer({
+    client: { isStub: true, query: async () => ({ rows: [] }), end: async () => {} },
+    port: 0, dataDir
+  });
+  t.after(async () => {
+    srv.closeAllConnections();
+    if (srv.listening) await new Promise(resolve => srv.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return srv;
+}
+
+async function serveStatus(t) {
+  const srv = statusFixture(t);
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  return { base: `http://127.0.0.1:${srv.address().port}` };
+}
+
+test('exe 路径：createStatusServer 提供 /router-board 200 + 三栏钩子', async t => {
+  const { base } = await serveStatus(t);
+  const res = await fetch(`${base}/router-board`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/html/);
+  const html = await res.text();
+  for (const hook of ['id="rb-cards"', 'id="rb-main"', 'id="rb-tracks"', 'id="rb-axis"', '/router-board.css', '/router-board-page.mjs']) {
+    assert.ok(html.includes(hook), `页面缺少 ${hook}`);
+  }
+  assert.ok(!/<form/i.test(html));
+});
+
+test('exe 路径：大盘静态资源与投影模块 200 + 正确 MIME', async t => {
+  const { base } = await serveStatus(t);
+  for (const [url, mime, needle] of [
+    ['/router-board.css', /text\/css/, '#0B0E1A'],
+    ['/router-board-page.mjs', /javascript/, 'snapshotFrom'],
+    ['/router-board.mjs', /javascript/, 'export function snapshotFrom'],
+  ]) {
+    const res = await fetch(`${base}${url}`);
+    assert.equal(res.status, 200, url);
+    assert.match(res.headers.get('content-type'), mime, url);
+    assert.ok((await res.text()).includes(needle), `${url} 内容异常`);
+  }
+});
+
+test('exe 路径：/api/runs 与 /api/runs/:id 只读投影，写入端点不映射', async t => {
+  const { base } = await serveStatus(t);
+  const runs = await fetch(`${base}/api/runs`);
+  assert.equal(runs.status, 200);
+  const list = await runs.json();
+  assert.ok(Array.isArray(list));
+  assert.equal(list[0].id, 'web-fixture-1');
+  assert.equal(list[0].summary.total, 9);
+  assert.equal(list[0].live, false);
+
+  const one = await fetch(`${base}/api/runs/web-fixture-1`);
+  assert.equal(one.status, 200);
+  const d = await one.json();
+  assert.equal(d.id, 'web-fixture-1');
+  assert.equal(d.board.tasks.length, 9);
+  assert.equal(d.settings.main, 'claude');
+  assert.equal((await fetch(`${base}/api/runs/web-fixture-1/task/T1/cancel`)).status, 404);
+  assert.equal((await fetch(`${base}/api/runs/%2e%2e`)).status, 404);
+});
+
+test('exe 路径：只读边界——POST 大盘页与 /api/runs 均 405', async t => {
+  const { base } = await serveStatus(t);
+  for (const url of ['/router-board', '/router-board.css', '/api/runs', '/api/runs/web-fixture-1']) {
+    const res = await fetch(`${base}${url}`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 405, url);
+    assert.match((await res.json()).error, /read-only/i, url);
+  }
+});
+
+test('SEA 清单包含大盘资产：router-exe 解包与 sea-config 打包两处同步', () => {
+  const exe = fs.readFileSync(new URL('../bin/router-exe.mjs', import.meta.url), 'utf8');
+  const cfg = JSON.parse(fs.readFileSync(new URL('../bin/sea-config.json', import.meta.url), 'utf8'));
+  const assets = ['web/router-board.mjs', 'web/public/router-board.html', 'web/public/router-board.css', 'web/public/router-board-page.mjs'];
+  for (const a of assets) {
+    assert.ok(exe.includes("'" + a + "'"), `router-exe.mjs SEA_ASSETS 缺少 ${a}`);
+    assert.ok(Object.hasOwn(cfg.assets, a), `sea-config.json assets 缺少 ${a}`);
   }
 });

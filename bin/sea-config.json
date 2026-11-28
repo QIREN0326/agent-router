@@ -5,6 +5,10 @@
   "assets": {
     "web/router-status.mjs": "web/router-status.mjs",
     "web/router-pages.mjs": "web/router-pages.mjs",
+    "web/router-board.mjs": "web/router-board.mjs",
+    "web/public/router-board.html": "web/public/router-board.html",
+    "web/public/router-board.css": "web/public/router-board.css",
+    "web/public/router-board-page.mjs": "web/public/router-board-page.mjs",
     "core/board-pg.mjs": "core/board-pg.mjs",
     "core/claims.mjs": "core/claims.mjs",
     "core/magpie-route.mjs": "core/magpie-route.mjs",

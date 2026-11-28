@@ -22,6 +22,15 @@ export const DEFAULT_PORT = 3931;
 export const DEFAULT_SPAN_PATH = 'D:/HermesData/cache/lv3_work/router_spans.jsonl';
 
 const HERE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(HERE_DIR, 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8' };
+// 协作大盘静态面：与 web/server.mjs 同一批文件，显式白名单，不经目录遍历
+const BOARD_ASSETS = new Map([
+  ['/router-board', [PUBLIC_DIR, 'router-board.html']],
+  ['/router-board.css', [PUBLIC_DIR, 'router-board.css']],
+  ['/router-board-page.mjs', [PUBLIC_DIR, 'router-board-page.mjs']],
+  ['/router-board.mjs', [HERE_DIR, 'router-board.mjs']]
+]);
 export const providersPath = () => process.env.ROUTER_AGENT_PROVIDERS
   || path.join(HERE_DIR, '..', 'core', 'agent-providers.json');
 export const stateDir = () => process.env.ROUTER_STATE_DIR || DEFAULT_STATE_DIR;
@@ -34,6 +43,61 @@ function readJsonFile(file, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function serveBoardFile(res, root, name) {
+  const full = path.resolve(root, name);
+  if (!full.startsWith(root + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'not found' }));
+    return;
+  }
+  res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+  fs.createReadStream(full).pipe(res);
+}
+
+// 大盘只能读运行快照：同一个 safeId 规则 + 只读磁盘投影，不实例化 Runs（exe 内不能写/起进程）
+const safeRunId = id => typeof id === 'string' && /^[a-zA-Z0-9_-][\w.-]{0,180}$/.test(id) && id !== '..';
+function resolveBoardDataDir(explicit) {
+  if (explicit) return path.resolve(explicit);
+  if (process.env.AGENT_ROUTER_DATA_DIR) return path.resolve(process.env.AGENT_ROUTER_DATA_DIR);
+  const repoData = path.join(HERE_DIR, '..', 'data');
+  if (fs.existsSync(repoData)) return repoData;
+  // SEA 资产解到临时目录，真实运行目录在 exe 同级的仓库里
+  return path.join(path.dirname(process.execPath), '..', 'data');
+}
+function boardRuns(dataDir) {
+  let entries;
+  try { entries = fs.readdirSync(dataDir, { withFileTypes: true }); } catch { return []; }
+  return entries.filter(e => e.isDirectory() && safeRunId(e.name)).flatMap(e => {
+    const dir = path.join(dataDir, e.name);
+    const board = readJsonFile(path.join(dir, 'board.json'), null);
+    if (!board || typeof board !== 'object') return [];
+    const meta = readJsonFile(path.join(dir, 'run.json'), {});
+    const tasks = Array.isArray(board.tasks) ? board.tasks : [];
+    const n = status => tasks.filter(t => t.status === status).length;
+    return [{
+      id: e.name, goal: meta.goal || '', mode: meta.mode || 'goal', settings: meta.settings || null,
+      mtime: Number(meta.startedAt) || fs.statSync(dir).mtimeMs, live: false,
+      status: meta.status === 'running' ? 'interrupted' : (meta.status || 'finished'),
+      summary: { total: tasks.length, done: n('done'), failed: n('failed'), running: n('in_progress') }
+    }];
+  }).sort((a, b) => b.mtime - a.mtime);
+}
+function boardRunDetail(dataDir, id) {
+  if (!safeRunId(id)) throw new Error('无效运行标识');
+  const dir = path.join(dataDir, id);
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('运行不存在');
+  const meta = readJsonFile(path.join(dir, 'run.json'), {});
+  const board = readJsonFile(path.join(dir, 'board.json'), null);
+  if (!board || typeof board !== 'object') throw new Error('运行不存在');
+  return {
+    id, goal: meta.goal || '', mode: meta.mode || 'goal', settings: meta.settings || null,
+    status: meta.status === 'running' ? 'interrupted' : (meta.status || 'finished'),
+    exitCode: meta.exitCode ?? null,
+    startedAt: Number(meta.startedAt) || fs.statSync(dir).mtimeMs,
+    board
+  };
 }
 
 const spanFile = p => p || process.env.ROUTER_SPAN_PATH || DEFAULT_SPAN_PATH;
@@ -134,8 +198,9 @@ export async function collectTicket(id, { client = null, spanPath = null } = {})
 // Sprint 3 版本单源：调用方可显式传入 buildHead/buildHeadSource/builtAt
 //（exe 侧已按 env > VERSION 解析好）；不传则本模块按同一优先级自解析，
 //保证 /health 与 `version` 命令永远同源。
-export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false, buildHead = null, buildHeadSource = null, builtAt = null, pgUrl = null, pgTarget = null } = {}) {
+export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false, buildHead = null, buildHeadSource = null, builtAt = null, pgUrl = null, pgTarget = null, dataDir = null } = {}) {
   const listenPort = port != null ? Number(port) : Number(process.env.ROUTER_STATUS_PORT || DEFAULT_PORT);
+  const boardDataDir = resolveBoardDataDir(dataDir);
   const lastRoutes = [];   // MAG-2：内存环，最近 20 条 route 决策（volatile，重启清空）
   // L23：PG client 放 holder，reload 重建时整体替换 —— 下面既有闭包引用自动指向新连接
   const pgHolder = { client };
@@ -154,6 +219,7 @@ export function createStatusServer({ client = null, spanPath = null, port = null
   });
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
+    const parts = u.pathname.split('/').filter(Boolean).flatMap(p => { try { return [decodeURIComponent(p)]; } catch { return [p]; } });
     const sendJson = (code, obj) => {
       res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(obj));
@@ -263,7 +329,9 @@ export function createStatusServer({ client = null, spanPath = null, port = null
       // 既有只读面保持 405（页面/状态/旧数据接口）；其余未知路径 404（MAG-2 口径）
       const legacyRead = u.pathname === '/' || u.pathname === '/router-ops'
         || u.pathname === '/router-delivery' || u.pathname === '/router-portal' || u.pathname === '/settings'
-        || u.pathname === '/api/ops' || u.pathname === '/api/delivery' || u.pathname === '/api/ticket';
+        || u.pathname === '/api/ops' || u.pathname === '/api/delivery' || u.pathname === '/api/ticket'
+        || BOARD_ASSETS.has(u.pathname) || u.pathname === '/api/runs'
+        || (parts[0] === 'api' && parts[1] === 'runs' && parts.length === 3);
       if (legacyRead) {
         sendJson(405, { error: 'read-only endpoint: only GET is allowed' });
       } else {
@@ -297,6 +365,13 @@ export function createStatusServer({ client = null, spanPath = null, port = null
       '/router-portal': renderPortal,
       '/settings': renderSettings
     };
+
+    // Sprint10：协作大盘——与 createApp 同一批静态资产，exe 走本服务也能打开
+    if (BOARD_ASSETS.has(u.pathname)) {
+      if (!pagesOn) { sendJson(404, { error: 'pages disabled: ROUTER_PAGES=off' }); return; }
+      const [root, name] = BOARD_ASSETS.get(u.pathname);
+      return serveBoardFile(res, root, name);
+    }
 
     // R5：常驻活验探针（不查库，永远 200；用于 /health 探活）
     // L27：新增 degraded_reason（pg 正常 => null；零桩 => 短原因串）与 strict_pg（启动开关回显）
@@ -388,6 +463,12 @@ export function createStatusServer({ client = null, spanPath = null, port = null
     if (u.pathname === '/api/settings') return json(() => settingsStore.read());
     if (u.pathname === '/api/delivery') return json(() => collectDelivery({ spanPath }));
     if (u.pathname === '/api/ticket') return json(() => collectTicket(u.searchParams.get('id'), { client: getClient(), spanPath }));
+    // 大盘数据：只读运行列表与单运行 board.json 快照；写接口（stop/message/task 等）不映射
+    if (u.pathname === '/api/runs') return json(() => boardRuns(boardDataDir));
+    if (parts[0] === 'api' && parts[1] === 'runs' && parts.length === 3) {
+      try { return sendJson(200, boardRunDetail(boardDataDir, parts[2])); }
+      catch (e) { return sendJson(404, { error: e?.message || String(e) }); }
+    }
     if (u.pathname !== '/') {
       res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'not found' }));

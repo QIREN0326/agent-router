@@ -204,6 +204,11 @@ function exeDir() {
 const SEA_ASSETS = [
   'web/router-status.mjs',
   'web/router-pages.mjs',
+  // Sprint10：协作大盘静态面与共享投影模块（exe 路径的 /router-board 依赖这些内嵌资产）
+  'web/router-board.mjs',
+  'web/public/router-board.html',
+  'web/public/router-board.css',
+  'web/public/router-board-page.mjs',
   'core/board-pg.mjs',
   'core/claims.mjs',
   'core/magpie-route.mjs',
