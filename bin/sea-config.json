@@ -20,7 +20,8 @@
     "lib/thread.mjs": "lib/thread.mjs",
     "lib/policy-gate.mjs": "lib/policy-gate.mjs",
     "core/pane-lease.mjs": "core/pane-lease.mjs",
-    "lib/version.mjs": "lib/version.mjs"
+    "lib/version.mjs": "lib/version.mjs",
+    "lib/pg-target.mjs": "lib/pg-target.mjs"
   },
   "_sea_build_gate": "Sprint7 VERSION单源门（本key仅文档说明，不参与打包；已验证node忽略未知key，见Sprint7实证）: 固定步骤=①先提交代码(git status干净) ②node scripts/sync-version.mjs 生成VERSION ③打包时注入 ROUTER_EXE_HEAD=$(git rev-parse --short HEAD)冻结版本（优先级高于VERSION文件） ④node scripts/sync-version.mjs --check 验门（=npm run version:check，exit 0才放行）。顺序说明见 docs/smoke.md §2。"
 }

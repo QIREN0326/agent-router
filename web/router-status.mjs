@@ -9,6 +9,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createPgClient } from '../core/board-pg.mjs';
 import { versionSnapshot } from '../lib/version.mjs';
+import { resolvePgTarget } from '../lib/pg-target.mjs';
 import { loadConfig, route, dispatchByRoute, DEFAULT_STATE_DIR } from '../core/magpie-route.mjs';
 import { renderOps, renderDelivery, renderPortal, renderSettings } from './router-pages.mjs';
 import { SettingsStore } from '../core/settings-store.mjs';
@@ -133,7 +134,7 @@ export async function collectTicket(id, { client = null, spanPath = null } = {})
 // Sprint 3 版本单源：调用方可显式传入 buildHead/buildHeadSource/builtAt
 //（exe 侧已按 env > VERSION 解析好）；不传则本模块按同一优先级自解析，
 //保证 /health 与 `version` 命令永远同源。
-export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false, buildHead = null, buildHeadSource = null, builtAt = null } = {}) {
+export function createStatusServer({ client = null, spanPath = null, port = null, logger = console, settings = null, reconnect = null, degradedReason = null, strictPg = false, buildHead = null, buildHeadSource = null, builtAt = null, pgUrl = null, pgTarget = null } = {}) {
   const listenPort = port != null ? Number(port) : Number(process.env.ROUTER_STATUS_PORT || DEFAULT_PORT);
   const lastRoutes = [];   // MAG-2：内存环，最近 20 条 route 决策（volatile，重启清空）
   // L23：PG client 放 holder，reload 重建时整体替换 —— 下面既有闭包引用自动指向新连接
@@ -300,12 +301,23 @@ export function createStatusServer({ client = null, spanPath = null, port = null
     // R5：常驻活验探针（不查库，永远 200；用于 /health 探活）
     // L27：新增 degraded_reason（pg 正常 => null；零桩 => 短原因串）与 strict_pg（启动开关回显）
     // Sprint 3：新增 head/built_at/head_source（版本单源，与 version 命令同源，可对账 git HEAD）
+    // Sprint 8：新增 pg_target{host,port,source}（与 watchdog/JS 单源同优先级同词汇：explicit>pg-url>default）
     if (u.pathname === '/health') {
+      // pg_target 按请求时 env 实时解析：显式 PGHOST/PGPORT 系 > 连接串 > 默认 5434；
+      // 连接串层 env > cfg（与 bin/router-exe.mjs resolvePgUrl 一致；cfg pg_url 经 opts.pgUrl 注入）。
+      const _conn = (process.env.ROUTER_PG_URL || process.env.DATABASE_URL || '')
+        || ((pgUrl && String(pgUrl).trim() !== '') ? String(pgUrl) : '');
+      const _expHost = (process.env.PGHOST || process.env.ROUTER_PG_HOST || process.env.PG_HOST || '').trim();
+      const _expPort = Number((process.env.PGPORT || process.env.ROUTER_PG_PORT || process.env.PG_PORT || '').trim() || 0);
+      const _tgt = (pgTarget && pgTarget.host)
+        ? pgTarget
+        : resolvePgTarget({ connectionString: _conn, explicitHost: _expHost, explicitPort: _expPort });
       sendJson(200, {
         ok: true, service: 'router', at: new Date().toISOString(), pid: process.pid,
         backend: getClient()?.isStub ? 'zero-stub' : (getClient() ? 'pg' : 'zero-stub'), pages: pagesOn,
         degraded_reason: getClient()?.isStub ? (bootDegradeReason || 'degraded') : null,
         strict_pg: !!strictPg,
+        pg_target: { host: _tgt.host, port: _tgt.port, source: _tgt.source },
         ...versionInfo
       });
       return;

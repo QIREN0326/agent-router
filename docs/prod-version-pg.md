@@ -47,6 +47,20 @@ HEAD"为准；凡提交代码后未重跑 sync 即判漂移）。
 默认行为说明（一句话）：没配 PG = 只读零桩 + 健康接口如实降级，
 想写库就配连接串，想硬失败就加 `--strict-pg`。
 
+## 3. Sprint 8 PG 对齐（单源单词汇）
+
+共享实现：`lib/pg-target.mjs`（`resolvePgTarget` / `parsePgUrl`），
+`core/board-pg.mjs` re-export，`web/router-status.mjs` `/health` 与
+`scripts/router-prod-watchdog.ps1` 同优先级同词汇：
+
+- 优先级：`-PgHost/-PgPort`（param） > `PGHOST/PGPORT…`（env） >
+  `ROUTER_PG_URL`/`DATABASE_URL` 解析 > 默认 `127.0.0.1:5434`
+ （pg-url 缺端口时按 postgres 缺省取 5432）；
+- `source` 三选一：`explicit` | `pg-url` | `default`；
+- `/health` 新增 `pg_target: {host, port, source}`（请求时实时解析；
+  exe 侧 cfg `pg_url` 经 `pgUrl` 注入，env 为空时作为 pg-url 层）；
+- watchdog `-ShowConfig` 新增 `PgTarget=host:port(source)`（`PgHost/PgPort/PgSource` 保留）。
+
 端口矩阵：
 
 | 场景 | HTTP | PG |

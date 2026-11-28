@@ -223,7 +223,9 @@ const SEA_ASSETS = [
   'core/pane-lease.mjs',
   'core/agent-providers.json',
   // Sprint 3: 版本单源（lib/version.mjs，web/router-status.mjs 的 /health 依赖）
-  'lib/version.mjs'
+  'lib/version.mjs',
+  // Sprint 8: PG 目标单源（web/router-status.mjs /health pg_target 依赖）
+  'lib/pg-target.mjs'
 ];
 
 function isSea() {
@@ -287,7 +289,9 @@ async function cmdServe(strict = false) {
     // Sprint 3：health/状态输出与 version 同源（env > VERSION 文件）
     buildHead: BUILD_HEAD,
     buildHeadSource: BUILD_HEAD_SOURCE,
-    builtAt: BUILD_TIME
+    builtAt: BUILD_TIME,
+    // Sprint 8：/health pg_target 的 pg-url 层（env 为空时回落到 cfg pg_url；env 优先）
+    pgUrl: resolvePgUrl(cfg).url
   });
   await new Promise((resolve, reject) => {
     srv.once('error', reject);

@@ -35,9 +35,12 @@
 | `ROUTER_EXE_HEAD` | 版本真相源最高优先级（SEA 打包注入用），覆盖 `VERSION` 文件 |
 | `ROUTER_VERSION_FILE` | 指定 `VERSION` 文件的替代路径（默认取脚本目录上一级的 `VERSION`） |
 
-PG 注：显式 env/参数 > 从 `ROUTER_PG_URL` / `DATABASE_URL` 解析 host/port >
+PG 注（Sprint 8 对齐，与 `lib/pg-target.mjs` 同优先级同词汇）：
+`-PgHost/-PgPort`（param） > `PGHOST/PGPORT…`（env） >
+从 `ROUTER_PG_URL` / `DATABASE_URL` 解析 host/port（缺端口取 5432） >
 内置默认 `127.0.0.1:5434`（仅沿用线上现状）。每次日志写明
 `pg=<host>:<port>:(up|down)(<来源>)`，来源为 `explicit` / `pg-url` / `default`；
+`/health` 同步暴露 `pg_target{host,port,source}`（见 §4 ②′）；
 无连接串时 router 本体起零值只读桩（不静默错连），见 `docs/prod-version-pg.md` §2。
 
 探活语义（改动即回归）：先探 `HealthRoute`（`/health`），无任何 HTTP 响应才探
@@ -114,11 +117,13 @@ git status
 # 2) 版本对齐：应输出 VERSION aligned 且与 git HEAD 同值
 node scripts/sync-version.mjs --check
 
-# 3) watchdog 默认配置快照：核对 Exe/HealthUrl/PgSource/VersionHead
+# 3) watchdog 默认配置快照：核对 Exe/HealthUrl/PgTarget(PgSource)/VersionHead
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/router-prod-watchdog.ps1 -ShowConfig
+# 期望含：PgTarget=127.0.0.1:5434(default)（无覆盖时），PgSource=default
 
-# 4) 健康接口（如 router 运行中）：head 应 == VERSION
+# 4) 健康接口（如 router 运行中）：head 应 == VERSION，pg_target.source 三选一
 curl http://127.0.0.1:3931/health
+# 期望含：head == VERSION，pg_target={host,port,source} 且 source ∈ explicit/pg-url/default
 
 # 5) 全量测试：fail 必须为 0（见 §5）
 node --test

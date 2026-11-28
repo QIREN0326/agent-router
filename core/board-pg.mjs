@@ -4,6 +4,8 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { claimStateOf, normalizeClaimState, displayStatus } from './claims.mjs';
+// Sprint 8: PG 目标单源（与 watchdog /health 同优先级同词汇），本模块 re-export 供调用方对账。
+export { resolvePgTarget, resolvePgTargetFromEnv, parsePgUrl, DEFAULT_PG_HOST, DEFAULT_PG_PORT } from '../lib/pg-target.mjs';
 
 const nowIso = value => (value instanceof Date ? value.toISOString() : value);
 

@@ -22,13 +22,13 @@
 #   CooldownMin   ROUTER_COOLDOWN_MIN, COOLDOWN_MIN          10
 #   LogDir        ROUTER_LOG_DIR, LOG_DIR                   D:\HermesData\agent-router-fork\logs
 #
-# PG note (Sprint 3): the watchdog gate probes PgHost:PgPort with Test-NetConnection
-# before START. Precedence: explicit env/param > host/port parsed from
-# ROUTER_PG_URL / DATABASE_URL (when set and no explicit override) > built-in
-# default 127.0.0.1:5434. The default only preserves the live prod setup; when
-# neither is configured the router itself starts in zero-stub read-only mode
-# (no silent wrong connect) and the watchdog logs pg=<addr>(source) so the
-# effective target is always visible. PgSource in -ShowConfig shows which won.
+# PG note (Sprint 3, Sprint 8 aligned): the watchdog gate probes PgHost:PgPort
+# with Test-NetConnection before START. Precedence (Sprint 8, same as
+# lib/pg-target.mjs and /health pg_target): param(-PgHost/-PgPort) >
+# env(PGHOST/PGPORT family) > ROUTER_PG_URL/DATABASE_URL parsed host/port >
+# built-in default 127.0.0.1:5434. Source vocabulary: explicit | pg-url |
+# default (PgSource in -ShowConfig, pg=<host>:<port>:(up|down)(source) in logs,
+# /health pg_target.source uses the same three tokens).
 #
 # Version note (Sprint 3): single source of truth is the build-time git HEAD,
 # materialized as the repo-root VERSION file (written by scripts/sync-version.mjs;
@@ -104,22 +104,34 @@ $Route      = Resolve-StringConfig (Get-FirstEnv @('ROUTER_HEALTH_ROUTE','HEALTH
 $FallbackRt = Resolve-StringConfig (Get-FirstEnv @('ROUTER_HEALTHZ_ROUTE','ROUTER_FALLBACK_ROUTE','HEALTHZ_ROUTE')) 'FallbackRoute' $FallbackRoute $DefaultFallback
 $PgHostEnv = Get-FirstEnv @('PGHOST','ROUTER_PG_HOST','PG_HOST')
 $PgPortEnv  = Get-FirstEnv @('PGPORT','ROUTER_PG_PORT','PG_PORT')
-$PgHost     = Resolve-StringConfig $PgHostEnv 'PgHost' $PgHost $DefaultPgHost
-$PgPort     = Resolve-IntConfig    $PgPortEnv  'PgPort' $PgPort $DefaultPgPort
-# Sprint 3: when neither explicit env nor -Param overrode host/port, derive them
-# from ROUTER_PG_URL / DATABASE_URL so the gate never silently probes the wrong
-# default 5434 while the router itself connects elsewhere.
-$PgSource = 'default:127.0.0.1:5434'
-if ($PgHostEnv -ne '' -or ($ScriptBound.ContainsKey('PgHost') -and $PgHost -ne '')) { $PgSource = 'explicit:PgHost' }
-if ($PgPortEnv -ne '' -or ($ScriptBound.ContainsKey('PgPort') -and [int]$PgPort -ne 0)) {
-  if ($PgSource -eq 'explicit:PgHost') { $PgSource = 'explicit:PgHost+PgPort' } else { $PgSource = 'explicit:PgPort' }
-}
-if ($PgSource.StartsWith('default')) {
+# Sprint 8 PG 对齐（与 lib/pg-target.mjs 同优先级同词汇）：
+# param(-PgHost/-PgPort) > env(PGHOST/PGPORT 系) > pg-url(ROUTER_PG_URL/DATABASE_URL 解析)
+# > default(127.0.0.1:5434)。source 三选一：explicit | pg-url | default。
+# 注意：其它配置项仍为 env > param > 默认（历史行为不变），仅 PG 按 param 优先
+#（显式人工覆盖永远赢环境，避免 env 误覆盖手动 -PgPort 排障）。
+$PgParamHostSet = ($ScriptBound.ContainsKey('PgHost') -and $PgHost -ne '')
+$PgParamPortSet = ($ScriptBound.ContainsKey('PgPort') -and [int]$PgPort -ne 0)
+if ($PgParamHostSet) { $PgHost = $PgHost }
+elseif ($PgHostEnv -ne '') { $PgHost = $PgHostEnv }
+else { $PgHost = '' }
+if ($PgParamPortSet) { $PgPort = [int]$PgPort }
+elseif ($PgPortEnv -ne '') { $n = 0; if ([int]::TryParse($PgPortEnv, [ref]$n)) { $PgPort = $n } else { $PgPort = 0 } }
+else { $PgPort = 0 }
+$PgSource = 'default'
+if ($PgHost -ne '' -or ($PgPort -ge 1 -and $PgPort -le 65535)) {
+  if ($PgHost -eq '') { $PgHost = $DefaultPgHost }
+  if (-not ($PgPort -ge 1 -and $PgPort -le 65535)) { $PgPort = $DefaultPgPort }
+  $PgSource = 'explicit'
+} else {
   $PgUrl = Get-FirstEnv @('ROUTER_PG_URL','DATABASE_URL')
   if ($PgUrl -ne '' -and $PgUrl -match '://(?:[^@/]*@)?([^:/\s]+)(?::(\d+))?') {
     $PgHost = $Matches[1]
     if ($Matches[2]) { $PgPort = [int]$Matches[2] } else { $PgPort = 5432 }
-    $PgSource = 'pg-url:ROUTER_PG_URL/DATABASE_URL'
+    $PgSource = 'pg-url'
+  } else {
+    $PgHost = $DefaultPgHost
+    $PgPort = $DefaultPgPort
+    $PgSource = 'default'
   }
 }
 
@@ -174,6 +186,7 @@ if ($ShowConfig) {
   Write-Output ('PgHost=' + $PgHost)
   Write-Output ('PgPort=' + $PgPort)
   Write-Output ('PgSource=' + $PgSource)
+  Write-Output ('PgTarget=' + $PgHost + ':' + $PgPort + '(' + $PgSource + ')')
   Write-Output ('MissThreshold=' + $MissThreshold)
   Write-Output ('CooldownMin=' + $CooldownMin)
   Write-Output ('LogDir=' + $LogDir)
