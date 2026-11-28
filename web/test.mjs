@@ -28,12 +28,35 @@ function fixture(t) {
   });
   return { ...app, root, dataDir, repoA, repoB, launches, killed };
 }
+
 async function httpFixture(t) {
   const f = fixture(t); await new Promise(resolve => f.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${f.server.address().port}`;
   f.call = async (url, method='GET', value) => { const response = await fetch(base+url, { method, headers:{'Content-Type':'application/json'}, ...(value === undefined ? {} : { body: JSON.stringify(value) }) }); return { status:response.status, data:await response.json() }; };
   f.base = base; return f;
 }
+test('environment checks honor CLI command names from PATH', async t => {
+  const original = Object.fromEntries(['AGENT_ROUTER_CLAUDE_EXE', 'AGENT_ROUTER_CODEX_EXE', 'AGENT_ROUTER_ZCODE_ENTRY'].map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const f = await httpFixture(t);
+  const entry = path.join(f.root, 'zcode.js');
+  fs.writeFileSync(entry, '', { mode: 0o644 });
+  process.env.AGENT_ROUTER_CLAUDE_EXE = path.basename(process.execPath);
+  process.env.AGENT_ROUTER_CODEX_EXE = path.basename(process.execPath);
+  process.env.AGENT_ROUTER_ZCODE_ENTRY = entry;
+  const health = (await f.call('/api/health')).data;
+  assert.equal(health.claude, true);
+  assert.equal(health.codex, true);
+  assert.equal(health.zcode, true);
+  assert.equal(health.paths.claude, path.basename(process.execPath));
+  process.env.AGENT_ROUTER_CODEX_EXE = f.root;
+  assert.equal((await f.call('/api/health')).data.codex, false);
+});
 test('empty installation: draft settings persist, invalid settings retain draft, first prompt starts only once', async t => {
   const f = await httpFixture(t);
   assert.equal((await f.call('/dsh-api/health','POST',{})).data.ok,true);
@@ -278,7 +301,7 @@ test('main and subagent models are chosen separately',async t=>{
   assert.equal((await f.call('/dsh-api/session/prompt','POST',{sessionId:sid,content:[{type:'text',text:'开始'}]})).data.ok,true);
   const runId=f.sessions.resolve(sid).runId;
   const cfg=JSON.parse(fs.readFileSync(path.join(f.runs.dir(runId),'runtime-config.json'),'utf8'));
-  assert.deepEqual(cfg,{claude:{model:'sub-model-y'},devin:{},codex:{},opencode:{},antigravity:{},zcode:{},'zcode-oss':{},main:{model:'main-model-x'}});
+  assert.deepEqual(cfg,{claude:{model:'sub-model-y'},devin:{},codex:{},opencode:{},antigravity:{},zcode:{},'zcode-oss':{},dsh:{},main:{model:'main-model-x'}});
   // 运行中改模型：main 段与类型段一起落盘
   assert.equal((await f.call(`/api/runs/${runId}/models`,'PATCH',{models:{main:'main-model-z',claude:'sub-model-y2'}})).status,200);
   const cfg2=JSON.parse(fs.readFileSync(path.join(f.runs.dir(runId),'runtime-config.json'),'utf8'));
@@ -292,7 +315,7 @@ test('main and subagent models are chosen separately',async t=>{
   assert.equal((await f.call(`/api/sessions/${sid2}/settings`,'PATCH',{main:'devin'})).status,200);
   assert.equal(f.sessions.resolve(sid2).settings.models.main,undefined);
   // main 段按类型解析：opencode 带 @variant、antigravity 带 -effort 后缀
-  assert.deepEqual(runtimeConfig({main:'p/m@high',opencode:'p/m2'},{},'opencode'),{claude:{},devin:{},codex:{},opencode:{model:'p/m2'},antigravity:{},zcode:{},'zcode-oss':{},main:{model:'p/m',variant:'high'}});
+  assert.deepEqual(runtimeConfig({main:'p/m@high',opencode:'p/m2'},{},'opencode'),{claude:{},devin:{},codex:{},opencode:{model:'p/m2'},antigravity:{},zcode:{},'zcode-oss':{},dsh:{},main:{model:'p/m',variant:'high'}});
   assert.deepEqual(runtimeConfig({main:'gemini-3.8-flash-high'},{},'antigravity').main,{model:'gemini-3.8-flash',effort:'high'});
   assert.deepEqual(runtimeConfig({main:'m'},{},'claude').main,{model:'m'});
   // 开源 ZCode 类型：模型段走 runtime-config 的 zcode-oss 键，validateModels 接受该类型

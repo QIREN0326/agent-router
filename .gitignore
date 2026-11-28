@@ -25,3 +25,8 @@ dist/
 # 按 git HEAD 生成（内容即短 hash），不入库；运行时真相源 = 该文件，
 # 唯一覆盖手段是环境变量 ROUTER_EXE_HEAD（SEA 打包注入用）。
 /VERSION
+
+recordings/
+
+# 本地介绍站（只留本地，不入库不推送；见 site/README.md）
+site/
