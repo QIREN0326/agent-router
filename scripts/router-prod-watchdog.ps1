@@ -11,7 +11,7 @@
 # so running with no overrides behaves exactly like the old hardcoded script.
 #
 # Tunables (param name / env vars / default):
-#   ExePath       ROUTER_EXE, ROUTER_EXE_PATH              D:\HermesData\agent-router-fork\dist\router-l17.exe
+#   ExePath       ROUTER_EXE, ROUTER_EXE_PATH              D:\HermesData\agent-router-fork\dist\router-l19.exe
 #   RouterHost    ROUTER_HOST, ROUTER_HEALTH_HOST           127.0.0.1
 #   HealthPort    ROUTER_PORT, ROUTER_HEALTH_PORT, HEALTH_PORT   3931
 #   HealthRoute   ROUTER_HEALTH_ROUTE, HEALTH_ROUTE         /health
@@ -86,7 +86,7 @@ function Resolve-IntConfig([string]$EnvValue, [string]$ParamName, [int]$ParamVal
   return $Default
 }
 
-$DefaultExe       = 'D:\HermesData\agent-router-fork\dist\router-l17.exe'
+$DefaultExe       = 'D:\HermesData\agent-router-fork\dist\router-l19.exe'
 $DefaultHost      = '127.0.0.1'
 $DefaultPort      = 3931
 $DefaultRoute     = '/health'
@@ -167,7 +167,7 @@ $LogDir     = Resolve-StringConfig (Get-FirstEnv @('ROUTER_LOG_DIR','LOG_DIR')) 
 $ExeDir  = Split-Path -Parent $Exe
 if ([string]::IsNullOrWhiteSpace($ExeDir)) { $ExeDir = Split-Path -Parent $DefaultExe }
 $ProcName = [IO.Path]::GetFileNameWithoutExtension($Exe)
-if ([string]::IsNullOrWhiteSpace($ProcName)) { $ProcName = 'router-l17' }
+if ([string]::IsNullOrWhiteSpace($ProcName)) { $ProcName = 'router-l19' }
 if ($Route -notmatch '^/') { $Route = '/' + $Route }
 if ($FallbackRt -notmatch '^/') { $FallbackRt = '/' + $FallbackRt }
 $LogFile = Join-Path $LogDir 'router-prod-watchdog.log'
