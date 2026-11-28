@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Router · 协作大盘</title>
+<link rel="stylesheet" href="/router-board.css">
+</head>
+<body class="rb">
+<div class="rb-app" id="rb-app">
+  <header class="rb-top">
+    <div class="rb-brand">Agent Router <em>｜</em></div>
+    <div class="rb-capsule" id="rb-capsule" data-state="connecting" role="status" aria-live="polite">
+      <i class="rb-dot"></i><span id="rb-capsule-text">连接中…</span>
+    </div>
+    <div class="rb-top-right">
+      <span class="rb-health">模型健康：不调用 Agent</span>
+      <button class="rb-btn" id="rb-dispatch" type="button" disabled title="只读大盘：派发请在控制台操作">✦ 派发</button>
+      <button class="rb-btn" id="rb-refresh" type="button">刷新</button>
+      <button class="rb-btn" id="rb-hang" type="button" aria-pressed="false" title="整盘挂起：琥珀态并暂停动画（仅本地视图）">挂起</button>
+      <button class="rb-btn" id="rb-compare" type="button" disabled title="只读大盘：对比需历史快照">对比</button>
+    </div>
+  </header>
+
+  <main class="rb-grid" id="rb-grid">
+    <nav class="rb-rail" aria-label="场景导航">
+      <a href="/router-board" aria-current="page" title="现行记录">现行</a>
+      <a href="/" title="演示·模拟执行">演示</a>
+      <a href="/flow" title="协作拓扑">拓扑</a>
+      <div class="rb-rail-sep"></div>
+      <div class="rb-avatars" aria-label="参与成员">
+        <span class="rb-ava" style="background:#3B2150" title="主代理">C</span>
+        <span class="rb-ava" style="background:#2A3050" title="Codex">X</span>
+        <span class="rb-ava" style="background:#1E3A8A" title="ZCode">Z</span>
+        <span class="rb-ava" style="background:#14532D" title="Devin">D</span>
+        <span class="rb-ava" style="background:#78350F" title="OpenCode">O</span>
+        <span class="rb-ava" style="background:#312E81" title="DSH">D</span>
+      </div>
+    </nav>
+
+    <section class="rb-left" aria-label="子 Agent 列队">
+      <div class="rb-left-run">
+        <select id="rb-run" aria-label="选择运行"><option>正在加载…</option></select>
+      </div>
+      <div class="rb-left-head">
+        <span>执行顺位 <b class="rb-num" id="rb-queue-count">0</b></span>
+        <span class="rb-weak">结果去向 <b class="rb-num" id="rb-sink-count">0</b></span>
+      </div>
+      <div class="rb-chips" role="group" aria-label="筛选子 Agent">
+        <button class="rb-chip" type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button class="rb-chip" type="button" data-filter="running" aria-pressed="false">运行中</button>
+        <button class="rb-chip" type="button" data-filter="done" aria-pressed="false">已完成</button>
+        <button class="rb-chip" type="button" data-filter="failed" aria-pressed="false">失败</button>
+      </div>
+      <div class="rb-cards" id="rb-cards"></div>
+    </section>
+
+    <section class="rb-center" aria-label="主代理">
+      <div class="rb-main-card" id="rb-main" data-state="empty"></div>
+    </section>
+
+    <aside class="rb-right" id="rb-right" aria-label="产物与任务报告">
+      <div class="rb-tabs">
+        <button class="rb-btn" type="button" data-tab="artifacts" aria-pressed="true">产物</button>
+        <button class="rb-btn" type="button" data-tab="reports" aria-pressed="false">报告</button>
+      </div>
+      <section class="rb-panel" id="rb-artifacts-card" data-panel="artifacts">
+        <div class="rb-panel-head">
+          <span aria-hidden="true">▤</span><b>产物</b>
+          <span class="rb-panel-path" id="rb-artifacts-path"></span>
+          <span class="rb-badge rb-num" id="rb-artifacts-count">0</span>
+        </div>
+        <div class="rb-side-dot" aria-hidden="true"></div>
+        <div class="rb-rows" id="rb-artifacts"></div>
+      </section>
+      <section class="rb-panel" id="rb-reports-card" data-panel="reports">
+        <div class="rb-panel-head">
+          <span aria-hidden="true">▥</span><b>任务报告</b>
+          <span class="rb-badge rb-num" id="rb-reports-count">0</span>
+        </div>
+        <div class="rb-side-dot" aria-hidden="true"></div>
+        <div class="rb-rows" id="rb-reports"></div>
+      </section>
+    </aside>
+
+    <!-- 分派虚线覆盖层：挂在栅格上（不是中栏里），坐标系才和 getBoundingClientRect 对齐 -->
+    <svg class="rb-links" id="rb-links" aria-hidden="true"></svg>
+  </main>
+
+  <footer class="rb-timeline" aria-label="时间泳道">
+    <div class="rb-tl-head">
+      <span class="rb-tl-title">时间泳道</span>
+      <button class="rb-live" id="rb-live" type="button" aria-pressed="true">实时</button>
+      <div class="rb-legend" aria-hidden="true">
+        <span><i class="rb-l-dash"></i>派发</span>
+        <span><i class="rb-l-solid"></i>执行</span>
+        <span><i class="rb-l-dia"></i>回包</span>
+        <span><i class="rb-l-anchor"></i>锚点</span>
+      </div>
+    </div>
+    <div class="rb-tl-body">
+      <div class="rb-tracks" id="rb-tracks"></div>
+      <div class="rb-axis" id="rb-axis"></div>
+    </div>
+  </footer>
+</div>
+
+<div class="rb-toast" id="rb-toast" role="status" aria-live="polite"></div>
+<div class="rb-scrim" id="rb-scrim"></div>
+<aside class="rb-drawer" id="rb-drawer" aria-hidden="true" aria-label="预览">
+  <div class="rb-drawer-head"><b id="rb-drawer-title">预览</b><button class="rb-drawer-close" id="rb-drawer-close" type="button" aria-label="关闭预览">✕</button></div>
+  <div class="rb-drawer-body" id="rb-drawer-body"></div>
+</aside>
+
+<script type="module" src="/router-board-page.mjs"></script>
+</body>
+</html>

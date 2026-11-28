@@ -17,9 +17,10 @@ import { Attachments } from './attachments.mjs';
 import { renderOps, renderDelivery, renderPortal } from './router-pages.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PUBLIC = path.join(ROOT, 'web', 'public');
+const WEB = path.join(ROOT, 'web');
+const PUBLIC = path.join(WEB, 'public');
 const DSH = path.join(ROOT, 'dsh-web');
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json' };
 const PLUGINS = readJson(path.join(DSH, 'plugins', 'map.json'), {});
 // 首页是 dsh 界面（dsh-web/ 为 deepseek-harness 的本地构建），注入 Agent Router 的样式、顶栏与面板；构建缺失时首页转到经典控制台
 // AR_STREAM_PORT 告诉前端把常驻会话流指到独立端口：dsh 固定开 5 条长流，加上运行中的 SSE 正好占满
@@ -99,7 +100,9 @@ function ensureDemoRepo(template, dir) {
 // 仅 GET；任何非 GET 一律 403（不新增任何写接口，写操作不进这三页）
 const ROUTER_READONLY_PAGES = new Set([
   '/router-ops', '/router-delivery', '/router-portal',
-  '/api/ops', '/api/delivery', '/api/ticket'
+  '/api/ops', '/api/delivery', '/api/ticket',
+  // 协作大盘：静态页 + 只读投影模块，数据全走已有的 /api/runs*
+  '/router-board'
 ]);
 function sendHtml(res, html) {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -128,6 +131,7 @@ async function routerReadonly(req, res, u) {
     if (u.pathname === '/router-delivery') return sendHtml(res, renderDelivery());
     if (u.pathname === '/router-portal') return sendHtml(res, renderPortal());
     if (u.pathname === '/router-ops') return sendHtml(res, renderOps(await opsPanelData()));
+    if (u.pathname === '/router-board') return file(res, PUBLIC, 'router-board.html');
     const mod = await import('./router-status.mjs');
     if (u.pathname === '/api/ops') return json(res, 200, await mod.collectOps());
     if (u.pathname === '/api/delivery') return json(res, 200, mod.collectDelivery());
@@ -292,6 +296,8 @@ export function createApp({ dataDir = process.env.AGENT_ROUTER_DATA_DIR || path.
       if (parts[0] === 'assets' || /favicon|manifest/.test(u.pathname)) return file(res, path.join(DSH, 'dist'), u.pathname.slice(1));
       if (u.pathname === '/board') return file(res, PUBLIC, 'board.html');
       if (u.pathname === '/flow') return file(res, PUBLIC, 'flow.html');
+      // 大盘页面与 Node 单测共用同一份快照投影（固定文件名，不接受路径输入）
+      if (u.pathname === '/router-board.mjs') return file(res, WEB, 'router-board.mjs');
       if (u.pathname === '/console') { res.writeHead(302, { Location: '/console/' }); return res.end(); }
       return file(res, PUBLIC, parts[0] === 'console' ? parts.slice(1).join('/') || 'index.html' : parts.join('/'));
     } catch (e) { if (res.headersSent) return res.end(); json(res, e.code === 'ENOENT' ? 404 : 400, { error: e.message }); }
