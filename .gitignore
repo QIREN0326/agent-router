@@ -30,3 +30,9 @@ recordings/
 
 # 本地介绍站（只留本地，不入库不推送；见 site/README.md）
 site/
+
+# 桌面窗口版（desktop-app）：venv、PyInstaller 中间产物与单文件 exe 均可重建，不入库
+desktop-app/.venv/
+desktop-app/build/
+desktop-app/dist/
+desktop-app/**/__pycache__/
