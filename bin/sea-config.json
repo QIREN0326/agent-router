@@ -1,1 +1,26 @@
-{"main":"bin/router-exe.mjs","output":"bin/router-sea.blob","disableExperimentalSEAWarning":true,"assets":{"web/router-status.mjs":"web/router-status.mjs","web/router-pages.mjs":"web/router-pages.mjs","core/board-pg.mjs":"core/board-pg.mjs","core/claims.mjs":"core/claims.mjs","core/magpie-route.mjs":"core/magpie-route.mjs","core/settings-store.mjs":"core/settings-store.mjs","core/humanize.mjs":"core/humanize.mjs","core/l2-wireup.mjs":"core/l2-wireup.mjs","core/intel.mjs":"core/intel.mjs","core/run-store.mjs":"core/run-store.mjs","core/agent-providers.json":"core/agent-providers.json","core/concurrency.mjs":"core/concurrency.mjs","core/provider-registry-v2.mjs":"core/provider-registry-v2.mjs","lib/herdr.mjs":"lib/herdr.mjs","lib/thread.mjs":"lib/thread.mjs","lib/policy-gate.mjs":"lib/policy-gate.mjs","core/pane-lease.mjs":"core/pane-lease.mjs","lib/version.mjs":"lib/version.mjs"}}
+{
+  "main": "bin/router-exe.mjs",
+  "output": "bin/router-sea.blob",
+  "disableExperimentalSEAWarning": true,
+  "assets": {
+    "web/router-status.mjs": "web/router-status.mjs",
+    "web/router-pages.mjs": "web/router-pages.mjs",
+    "core/board-pg.mjs": "core/board-pg.mjs",
+    "core/claims.mjs": "core/claims.mjs",
+    "core/magpie-route.mjs": "core/magpie-route.mjs",
+    "core/settings-store.mjs": "core/settings-store.mjs",
+    "core/humanize.mjs": "core/humanize.mjs",
+    "core/l2-wireup.mjs": "core/l2-wireup.mjs",
+    "core/intel.mjs": "core/intel.mjs",
+    "core/run-store.mjs": "core/run-store.mjs",
+    "core/agent-providers.json": "core/agent-providers.json",
+    "core/concurrency.mjs": "core/concurrency.mjs",
+    "core/provider-registry-v2.mjs": "core/provider-registry-v2.mjs",
+    "lib/herdr.mjs": "lib/herdr.mjs",
+    "lib/thread.mjs": "lib/thread.mjs",
+    "lib/policy-gate.mjs": "lib/policy-gate.mjs",
+    "core/pane-lease.mjs": "core/pane-lease.mjs",
+    "lib/version.mjs": "lib/version.mjs"
+  },
+  "_sea_build_gate": "Sprint7 VERSION单源门（本key仅文档说明，不参与打包；已验证node忽略未知key，见Sprint7实证）: 固定步骤=①先提交代码(git status干净) ②node scripts/sync-version.mjs 生成VERSION ③打包时注入 ROUTER_EXE_HEAD=$(git rev-parse --short HEAD)冻结版本（优先级高于VERSION文件） ④node scripts/sync-version.mjs --check 验门（=npm run version:check，exit 0才放行）。顺序说明见 docs/smoke.md §2。"
+}
