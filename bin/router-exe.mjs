@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const { execFileSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 // Sprint 3 版本单源：真相源 = 构建时 git HEAD 写入的仓库根 VERSION 文件
@@ -332,6 +333,23 @@ function cmdVersion() {
   console.log('fork HEAD: ' + BUILD_HEAD);
   console.log('head source: ' + BUILD_HEAD_SOURCE);
   console.log('built at: ' + BUILD_TIME);
+  // Sprint 7：version 即对账——同时打印 git HEAD 与 VERSION 是否对齐。
+  // 纯 SEA 分发（无 .git / 无 git）时不抛错，记 unavailable。
+  let gitHead = null, gitNote = '';
+  try {
+    const out = execFileSync('git', ['rev-parse', '--short', 'HEAD'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().toLowerCase();
+    if (/^[0-9a-f]{7,40}$/.test(out)) gitHead = out;
+    else gitNote = 'git HEAD 非法: ' + out;
+  } catch (e) { gitNote = (e?.message || String(e)).split(/\r?\n/)[0].slice(0, 120); }
+  console.log('git HEAD: ' + (gitHead || '(unavailable' + (gitNote ? ': ' + gitNote : '') + ')'));
+  if (!gitHead) {
+    console.log('version aligned: unknown（取不到 git HEAD，以 fork HEAD/来源为准）');
+  } else if (String(BUILD_HEAD).toLowerCase() !== 'unknown' && String(BUILD_HEAD).toLowerCase() === gitHead) {
+    console.log('version aligned: yes（git HEAD=' + gitHead + ' == fork HEAD）');
+  } else {
+    console.log('version aligned: no（git HEAD=' + gitHead + ' vs fork HEAD=' + BUILD_HEAD + '；先提交代码再跑 node scripts/sync-version.mjs）');
+  }
   console.log('node: ' + process.version);
   console.log('config: ' + CONFIG_PATH);
   return 0;
