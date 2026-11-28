@@ -6,7 +6,7 @@
 ## 产物
 
 - 路径：`desktop-app/dist/router-board-desktop.exe`
-- 体积：**13,955,540 字节（13.3 MiB）**；对照现有 Node SEA `router-prod.exe` 87,389,184 字节（83.3 MiB）
+- 体积：**约 13.96 MB（13.3 MiB；每次构建有百字节级浮动）**；对照现有 Node SEA `router-prod.exe` 87,389,184 字节（83.3 MiB）
 - 依赖：Windows + 系统 WebView2 Runtime；“自带 serve”模式还需要 PATH 上有 `node`。
 
 ## 构建
