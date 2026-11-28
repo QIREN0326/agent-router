@@ -71,6 +71,24 @@ curl http://127.0.0.1:3931/health
 （`node scripts/sync-version.mjs`，或 SEA 打包前注入 `ROUTER_EXE_HEAD`）；
 提交代码后未重跑 sync 即判漂移，属正常信号，重跑一次即可。
 
+构建顺序（固定四步，Sprint 7 硬化为 CI 门，顺序即脚本）：
+
+1. 先提交代码（`git status` 干净，`git commit` 落盘）；
+2. 最后生成 `VERSION`：`node scripts/sync-version.mjs`（幂等，已对齐不写盘）；
+3. SEA 打包：注入 `ROUTER_EXE_HEAD=$(git rev-parse --short HEAD)` 冻结版本
+   （优先级高于 `VERSION` 文件；固定步骤全文见 `bin/sea-config.json` 的
+   `_sea_build_gate` 键，或直接用第 2 步刚生成的 `VERSION` 文件打包）；
+4. 验门：`node scripts/sync-version.mjs --check`（等价 `npm run version:check`），
+   exit 0 才放行打包/发布。
+
+CI 门（构建前置门，`--check` 只校验不写盘）：
+
+- 口径单一：以"文件内容 == 当前 `git HEAD`"为准；缺文件/漂移一律 exit 1；
+- 报错自带重建命令（`node scripts/sync-version.mjs`，复制即修复；
+  重建命令尊重 `ROUTER_VERSION_FILE`，门与写同源）；
+- 凡提交代码后未重跑 sync 即判漂移，属正常信号（`VERSION` 不入库就是为了
+  不与自身 commit 哈希互为因果，见 `scripts/sync-version.mjs` 头注释）。
+
 ## 3. 端口 / PG 矩阵
 
 | 场景 | HTTP | PG |
