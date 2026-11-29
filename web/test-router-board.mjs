@@ -345,9 +345,55 @@ test('exe 路径：只读边界——POST 大盘页与 /api/runs 均 405', async
 test('SEA 清单包含大盘资产：router-exe 解包与 sea-config 打包两处同步', () => {
   const exe = fs.readFileSync(new URL('../bin/router-exe.mjs', import.meta.url), 'utf8');
   const cfg = JSON.parse(fs.readFileSync(new URL('../bin/sea-config.json', import.meta.url), 'utf8'));
-  const assets = ['web/router-board.mjs', 'web/public/router-board.html', 'web/public/router-board.css', 'web/public/router-board-page.mjs'];
+  const assets = [
+    'web/router-board.mjs', 'web/public/router-board.html', 'web/public/router-board.css',
+    'web/public/router-board-page.mjs',
+    // 只读壳次级入口"拓扑"也要随 exe 打包，否则 exe 侧 /flow 是 404
+    'web/public/flow.html', 'web/public/flow.css', 'web/public/flow.js',
+  ];
   for (const a of assets) {
     assert.ok(exe.includes("'" + a + "'"), `router-exe.mjs SEA_ASSETS 缺少 ${a}`);
     assert.ok(Object.hasOwn(cfg.assets, a), `sea-config.json assets 缺少 ${a}`);
   }
+});
+
+/* ---------------- AC-2：站内导航不得劫持主视图 ---------------- */
+test('AC-2：演示/拓扑/运营台 都是新开窗口入口，主视图不留在同窗口', async t => {
+  const { base } = await serve(t);
+  const html = await (await fetch(`${base}/router-board`)).text();
+  const rail = html.slice(html.indexOf('<nav class="rb-rail"'), html.indexOf('</nav>'));
+  const links = [...rail.matchAll(/<a\s[^>]*href="([^"]+)"[^>]*>/g)].map(m => m[0]);
+  for (const href of ['/', '/flow', '/router-ops']) {
+    const tag = links.find(l => l.includes(`href="${href}"`));
+    assert.ok(tag, `左轨缺少 ${href} 入口`);
+    assert.ok(/target="_blank"/.test(tag), `${href} 入口缺 target="_blank"（会被主视图劫持）`);
+    assert.ok(/rel="noopener noreferrer"/.test(tag), `${href} 入口缺 rel=noopener`);
+    assert.ok(/data-shell-secondary="/.test(tag), `${href} 入口缺 data-shell-secondary（壳次级窗口）`);
+  }
+  // 现行仍是主视图本身
+  const current = links.find(l => l.includes('href="/router-board"'));
+  assert.ok(current && !/target="_blank"/.test(current), '现行入口不应是新窗口');
+});
+
+test('AC-2：大盘页脚本带次级入口接管逻辑（壳 API 优先，浏览器退化新标签）', () => {
+  const page = fs.readFileSync(new URL('../web/public/router-board-page.mjs', import.meta.url), 'utf8');
+  assert.ok(page.includes('data-shell-secondary'), '大盘页脚本未接管次级入口');
+  assert.ok(page.includes('open_secondary'), '大盘页脚本未调用壳的 open_secondary');
+  assert.ok(page.includes("window.open(link.href, '_blank'"), '壳 API 不可用时未退化到新标签');
+});
+
+test('AC-2：只读壳的次级入口"拓扑"在状态服务上可达（/flow 不再 404）', async t => {
+  const { base } = await serveStatus(t);
+  for (const [url, mime, needle] of [
+    ['/flow', /text\/html/, '协作拓扑'],
+    ['/flow.css', /text\/css/, 'fx-'],
+    ['/flow.js', /javascript/, 'api/runs'],
+  ]) {
+    const res = await fetch(`${base}${url}`);
+    assert.equal(res.status, 200, url);
+    assert.match(res.headers.get('content-type'), mime, url);
+    assert.ok((await res.text()).includes(needle), `${url} 内容异常`);
+  }
+  const post = await fetch(`${base}/flow`, { method: 'POST', body: '{}' });
+  assert.equal(post.status, 405, 'POST /flow 应 405');
 });

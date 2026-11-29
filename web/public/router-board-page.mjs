@@ -492,7 +492,31 @@ function applyFilter() {
 }
 
 /* ---------------- 事件 ---------------- */
+/* ---------------- 次级入口（AC-2 路线 A） ---------------- */
+// 演示 / 拓扑 / 运营台 一律新开窗口：桌面壳里由壳开"次级视图"窗口（标题带离开标识），
+// 普通浏览器里退化为 target="_blank" 新标签。两种情况下主视图都留在大盘，数据不丢。
+function wireSecondaryNav() {
+  document.addEventListener('click', e => {
+    const link = e.target.closest('a[data-shell-secondary]');
+    if (!link || e.defaultPrevented || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const api = window.pywebview && window.pywebview.api;
+    // 壳 API 不可用（普通浏览器 / 壳还没就绪）→ 不拦截，交给 target="_blank" 新标签
+    if (!api || typeof api.open_secondary !== 'function') return;
+    e.preventDefault();
+    const path = link.getAttribute('data-shell-secondary');
+    const fallback = () => window.open(link.href, '_blank', 'noopener');
+    try {
+      Promise.resolve(api.open_secondary(path)).then(
+        result => { if (!result || result.ok !== true) fallback(); },
+        () => fallback(),
+      );
+    } catch { fallback(); }
+  });
+}
+
 function wire() {
+  wireSecondaryNav();
   // 左栏卡：hover 联动 / click 选中锁定 / 键盘
   const cards = $('#rb-cards');
   // hover 跟随光标：只有 click 锁定后才让位，否则第一张卡会"粘住"整盘联动

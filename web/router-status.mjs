@@ -31,6 +31,14 @@ const BOARD_ASSETS = new Map([
   ['/router-board-page.mjs', [PUBLIC_DIR, 'router-board-page.mjs']],
   ['/router-board.mjs', [HERE_DIR, 'router-board.mjs']]
 ]);
+// 协作拓扑（只读壳的次级入口）：大盘左轨"拓扑"新开窗口时要有真页面可落，
+// 否则 /flow 在只读 serve 上是 404。页面实现不动（仍是 web/public/flow.*），
+// 这里只补路由与静态资源。flow.js 只读 /api/runs*，SSE 缺失时页面自身降级。
+const FLOW_ASSETS = new Map([
+  ['/flow', [PUBLIC_DIR, 'flow.html']],
+  ['/flow.css', [PUBLIC_DIR, 'flow.css']],
+  ['/flow.js', [PUBLIC_DIR, 'flow.js']]
+]);
 export const providersPath = () => process.env.ROUTER_AGENT_PROVIDERS
   || path.join(HERE_DIR, '..', 'core', 'agent-providers.json');
 export const stateDir = () => process.env.ROUTER_STATE_DIR || DEFAULT_STATE_DIR;
@@ -330,7 +338,7 @@ export function createStatusServer({ client = null, spanPath = null, port = null
       const legacyRead = u.pathname === '/' || u.pathname === '/router-ops'
         || u.pathname === '/router-delivery' || u.pathname === '/router-portal' || u.pathname === '/settings'
         || u.pathname === '/api/ops' || u.pathname === '/api/delivery' || u.pathname === '/api/ticket'
-        || BOARD_ASSETS.has(u.pathname) || u.pathname === '/api/runs'
+        || BOARD_ASSETS.has(u.pathname) || FLOW_ASSETS.has(u.pathname) || u.pathname === '/api/runs'
         || (parts[0] === 'api' && parts[1] === 'runs' && parts.length === 3);
       if (legacyRead) {
         sendJson(405, { error: 'read-only endpoint: only GET is allowed' });
@@ -370,6 +378,12 @@ export function createStatusServer({ client = null, spanPath = null, port = null
     if (BOARD_ASSETS.has(u.pathname)) {
       if (!pagesOn) { sendJson(404, { error: 'pages disabled: ROUTER_PAGES=off' }); return; }
       const [root, name] = BOARD_ASSETS.get(u.pathname);
+      return serveBoardFile(res, root, name);
+    }
+    // 协作拓扑（只读壳次级入口）：大盘左轨"拓扑"新开窗口落这里
+    if (FLOW_ASSETS.has(u.pathname)) {
+      if (!pagesOn) { sendJson(404, { error: 'pages disabled: ROUTER_PAGES=off' }); return; }
+      const [root, name] = FLOW_ASSETS.get(u.pathname);
       return serveBoardFile(res, root, name);
     }
 

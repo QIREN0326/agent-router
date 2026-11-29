@@ -26,6 +26,69 @@ class BoardUrlTest(unittest.TestCase):
                 app.board_url(bad)
 
 
+class FirstScreenTest(unittest.TestCase):
+    """AC-1：首屏只认"真·三栏流图"，HTTP 200 不算数。"""
+
+    def test_board_page_detection_requires_three_column_markers(self):
+        board = '<div id="rb-cards"></div><div id="rb-main"></div><div id="rb-tracks"></div>'
+        self.assertTrue(app.is_board_page(board))
+        self.assertFalse(app.is_board_page('<table>运营台</table>'))
+        self.assertFalse(app.is_board_page('<div id="rb-cards"></div>'))
+
+    def test_probe_board_rejects_200_that_is_not_the_board(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"<html><table>ops</table></html>"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/router-board"
+            self.assertEqual(app.probe(url), 200, "裸探测只认状态码")
+            self.assertIsNone(app.probe_board(url), "200 但不是大盘 ⇒ 不可当首屏复用")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+
+class SecondaryNavTest(unittest.TestCase):
+    """AC-2：次级入口只开新窗口，且不得把壳当开放重定向跳板。"""
+
+    def test_secondary_url_is_same_origin_and_whitelisted(self):
+        board = "http://127.0.0.1:3931/router-board"
+        self.assertEqual(app.secondary_url(board, "/"), "http://127.0.0.1:3931/")
+        self.assertEqual(app.secondary_url(board, "/flow"), "http://127.0.0.1:3931/flow")
+        self.assertEqual(app.secondary_url(board, "/router-ops"), "http://127.0.0.1:3931/router-ops")
+
+    def test_secondary_url_rejects_paths_outside_the_allowlist(self):
+        board = "http://127.0.0.1:3931/router-board"
+        for bad in ("https://evil.example/", "//evil.example/", "/router-board/../secret", "", "/api/ops"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                app.secondary_url(board, bad)
+
+    def test_shell_api_refuses_unknown_path(self):
+        api = app.ShellApi("http://127.0.0.1:3931/router-board")
+        result = api.open_secondary("https://evil.example/")
+        self.assertFalse(result["ok"])
+
+    def test_main_view_guard_recognises_board_paths_only(self):
+        board = "http://127.0.0.1:3931/router-board"
+        self.assertTrue(app.is_board_view("http://127.0.0.1:3931/router-board", board))
+        self.assertTrue(app.is_board_view("http://127.0.0.1:3931/router-board?x=1", board))
+        self.assertFalse(app.is_board_view("http://127.0.0.1:3931/", board))
+        self.assertFalse(app.is_board_view("http://127.0.0.1:3931/router-ops", board))
+        self.assertFalse(app.is_board_view(None, board))
+
+
 class ResolveTest(unittest.TestCase):
     def setUp(self):
         self._saved_url = os.environ.pop("ROUTER_BOARD_URL", None)
@@ -38,8 +101,16 @@ class ResolveTest(unittest.TestCase):
     def setUpClass(cls):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                body = b"<!doctype html><title>board</title>"
-                self.send_response(200 if self.path == app.BOARD_PATH else 404)
+                # 只在 board 路径上返回"真·三栏流图"：壳只认真大盘（AC-1）
+                if self.path == app.BOARD_PATH:
+                    body = ('<!doctype html><title>board</title>'
+                            '<div id="rb-cards"></div><div id="rb-main"></div>'
+                            '<div id="rb-tracks"></div>').encode("utf-8")
+                    code = 200
+                else:
+                    body = b"not found"
+                    code = 404
+                self.send_response(code)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)

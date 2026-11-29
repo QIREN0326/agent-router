@@ -209,6 +209,10 @@ const SEA_ASSETS = [
   'web/public/router-board.html',
   'web/public/router-board.css',
   'web/public/router-board-page.mjs',
+  // 只读壳的次级入口"拓扑"：exe 走本服务时 /flow 也要有真页面可落（否则 404）
+  'web/public/flow.html',
+  'web/public/flow.css',
+  'web/public/flow.js',
   'core/board-pg.mjs',
   'core/claims.mjs',
   'core/magpie-route.mjs',

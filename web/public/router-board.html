@@ -25,8 +25,11 @@
   <main class="rb-grid" id="rb-grid">
     <nav class="rb-rail" aria-label="场景导航">
       <a href="/router-board" aria-current="page" title="现行记录">现行</a>
-      <a href="/" title="演示·模拟执行">演示</a>
-      <a href="/flow" title="协作拓扑">拓扑</a>
+      <!-- 次级入口一律新开窗口（AC-2 路线 A）：主视图留在大盘，数据不丢。
+           桌面壳里由壳开"次级视图"窗口（标题带标识），普通浏览器里退化为新标签。 -->
+      <a href="/" target="_blank" rel="noopener noreferrer" data-shell-secondary="/" title="演示·模拟执行（新窗口打开，主视图留在大盘）">演示</a>
+      <a href="/flow" target="_blank" rel="noopener noreferrer" data-shell-secondary="/flow" title="协作拓扑（新窗口打开，主视图留在大盘）">拓扑</a>
+      <a href="/router-ops" target="_blank" rel="noopener noreferrer" data-shell-secondary="/router-ops" title="运营台（显式入口，新窗口打开；不再靠 / 的 302 兜）">运营</a>
       <div class="rb-rail-sep"></div>
       <div class="rb-avatars" aria-label="参与成员">
         <span class="rb-ava" style="background:#3B2150" title="主代理">C</span>

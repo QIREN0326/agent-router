@@ -132,6 +132,17 @@ body.rb {
 }
 .rb-rail a:hover { color: var(--rb-fg); background: #1B2144; }
 .rb-rail a[aria-current="page"] { color: #BFD0FF; background: #1B2246; border-color: var(--rb-line2); }
+/* 次级入口（新窗口打开）：右上角 ↗ 角标，让用户点之前就知道"不会离开大盘" */
+.rb-rail a[data-shell-secondary] { position: relative; }
+.rb-rail a[data-shell-secondary]::after {
+  content: '↗';
+  position: absolute;
+  right: 2px; top: 1px;
+  font-size: 9px;
+  line-height: 1;
+  color: #4E5A85;
+}
+.rb-rail a[data-shell-secondary]:hover::after { color: var(--rb-fg); }
 .rb-rail-sep { width: 28px; height: 1px; background: var(--rb-line2); }
 .rb-avatars { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .rb-ava {
