@@ -1,10 +1,13 @@
-# NOTICE · 第三方机制留痕主账
+# NOTICE · 第三方机制留痕主账（**M6 终版 · 已封版 2026-11-29**）
 
 > 唯一主账（勿双源）：`NOTICE.md`（仓根）。文件头出处规范见 `docs/license-headers.md`，检查脚本 `scripts/license-check.mjs`（G3 门）。
 > 纪律：默认**重写**（按机制语义在本仓语境重新实现）；确需逐字复制时另行声明并保留上游 copyright/permission 副本；
 > 三家上游仓只读（不 vendor、不改其 git 状态）。`ruflo/src/ruvocal/**`（Apache-2.0）**整目录不读不抄不依赖**。
 >
 > 条目格式：`[源] 仓名 @ commit | 文件路径:行段 | 许可证 | 集成方式 | 落地阶 | 实际改动文件`
+>
+> **封版口径**：16 条 = 15 机制点各 1 条（C1–C5 / P1–P5 / R1–R5，一对一，无遗漏无双计）+ 1 条 ruvocal `excluded` 声明。
+> 「实际改动文件」列已于 M6 全部填齐（M1–M4 随件补入，M6 终检复核）；终检结论见文末 §M6 终检。
 
 ## 机制源 pin（M1 落档，§0.2）
 
@@ -47,3 +50,19 @@
 ## Alma 自有件（无上游派生）
 
 - `core/state-store.mjs`（影子双写骨架 / StateStore 接缝）、`core/alma-store.mjs`（Alma 原生状态源 + 双写对拍底座）、`core/tool-contract.mjs`（契约预留位）、`scripts/schema-snapshot.mjs`（G7 快照门）、`scripts/license-check.mjs`（G3 门）、`scripts/state-compare.mjs`（影子读对拍）、`docs/**`（本仓文档）、`alma/**`（Alma 侧资产镜像）。
+
+## M6 终检（封版实证 · 2026-11-29）
+
+| # | 判据 | 命令 | 实测 |
+|---|---|---|---|
+| 1 | 主账唯一（无双源） | `ls docs/notices.md docs/NOTICE.md` | 两处均不存在 → 单源成立 |
+| 2 | 15 机制点条目齐（一对一） | `node scripts/license-check.mjs` | `NOTICE 条目=16`（15 点 + 1 excluded），C1–C5 / P1–P5 / R1–R5 **各 1 条** |
+| 3 | 「实际改动文件」列填齐 | 同上 + 人工核对 16 条 | 16/16 均列出落地文件（含 M4 降级档的 skill 落点） |
+| 4 | 派生件双向对齐 | `node scripts/license-check.mjs --json` | `derived=11`，逐个能在本账找到（含 `docs/license-headers.md` 规则件） |
+| 5 | **ruvocal 零引用（终检）** | `node scripts/license-check.mjs --json` | `ruvocal.hits = []`（规则陈述文件豁免 4 个 + 机械清单 1 个，口径见 `scripts/license-check.mjs#RULE_FILES/MECHANICAL_FILES`） |
+| 6 | 逐字复制件核对 | 人工核 16 条「集成方式」列 | **逐字件 = 0**（15 点全部 `重写`，无需归档上游 copyright 副本；R3 分词表另注明**自建**） |
+| 7 | 三家上游仓只读复核 | `node scripts/license-check.mjs --json` | crewvela `51525c6` / paperclip `629281b1` / ruflo `2d4180f`，**head==pin 且 dirty=false** |
+| 8 | 许可证 | 本账 §机制源 pin | 三家均 MIT；无 Apache 来源（ruvocal 已 excluded） |
+
+**增补流程（未来若需）**：新增派生件 → 同一次提交内补本账条目（含行段与落地阶）；引入新上游 → 先由 Planner 出 ADR/spec 增补，再动本账；
+`ruvocal` 若被需要，须先出 ADR（spec 附则），在此之前任何出现的引用都由 G3 直接判红。

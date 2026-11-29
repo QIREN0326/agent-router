@@ -41,3 +41,14 @@
 
 - 勾选必须同时满足：实作文件在仓内、有对应单测且 `fail=0`、NOTICE 有条目、回滚手段已登记（§8.2）。
 - 「可裁」点（P5/C3/R5）在 M4 若容量不足，只能降级为「skill 规则 + 手工验收」，且降级写入部署清单与 GX 报告。
+
+## M6 封版记录（2026-11-29）
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| 15 点落层 | **15/15**（12 落地 + 3 降级 skill：P5 / C3 / R5；P3/P4 为落地，符合 spec「P3/P4 必须落地」） | 本文件上表逐行 + `docs/m6-retirement.md` §1 |
+| 退役死引用（GX3） | 集成点 **零引用**（router / provider-registry-v2 / lib/config / magpie-route 实测 0 命中） | `node scripts/retirement-scan.mjs --check`（8 目标 / 死链=0）+ `node --test core/test-herdr-retirement.mjs` |
+| 退役**文件删除** | **未做**（延后）：`core/rpc.mjs`、`lib/*-main.mjs`、`lib/herdr.mjs`、`core/pane-lease.mjs` 及各自单测仍在仓内 | `docs/m6-retirement.md`（延后登记 + 双签缺失说明）；机读 `docs/retirement/m4-retirement.json` 的 `deferral` 块 |
+| Alma 侧资产（D14） | **M6 终**：`alma/skills/**`（11 skill）+ `alma/mcp/board-tools.manifest.json` 入仓，标记封版 | `ls alma/**`；G3 NOTICE「Alma 自有件」段 |
+| 回滚总表封版（S8/GX7） | **封版**：18 行（switch 11 / none 5 / ship 1 / revert 1），与代码双向一致（含「规格列了但本仓未实作的 5 个开关」订正） | `docs/rollback-matrix.md` + `docs/retirement/rollback-matrix.json` + `node scripts/rollback-matrix.mjs --check` |
+| 文档一致性（S8） | 本阶回写：`docs/deployment-checklist.md`（§1.1 M5 真值 + §6 启动面三清单）、`docs/ci-gates.md`（M5/M6 行）、`docs/version-ledger.md`（§0 真值）、`docs/m4-retirement.md`（§6 交办指向）、`NOTICE.md`（终版） | 各文件 `git diff` |

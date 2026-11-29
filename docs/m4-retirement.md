@@ -64,7 +64,12 @@
 | 治理面出问题 | `ROUTER_GOVERNANCE=off`（完全不挂）/ `ROUTER_GOVERNANCE_MODE=monitor`（只记不拦） | 秒级 |
 | 解线本身要撤 | `git revert` 本次提交（router 两处 import + 三个新文件） | 分钟级 |
 
-## 6. 交 M5
+## 6. 交 M5 → M6 续办结果
 
 - `core/rpc.mjs` 传输替换 + `lib/*-main.mjs` 会话宿主接管 → 一次做，配套基线重冻双签（删模块 + 删测试）。
 - 6 个 `M5-deferred` 目标按 `docs/retirement/m4-retirement.json` 的 `deferred_reason` 逐条销账。
+
+**M6 续办（2026-11-29，结论：延后不硬退）**：两个前提（Alma 侧传输/会话宿主 + 基线重冻双签）本阶均不成立 → 未删除任何文件，改为
+① 逐条量化就绪度/破坏面/前置件状态（`docs/m6-retirement.md`）；② 把「延后」写成机器可验的不变量：`retirement-scan --check` 新增
+`missing-deferral`（非删除态必须登记 reviewed_at/decision/blockers/dual_sign）与 `unsigned-delete`（翻删除态必须 `dual_sign=true`）；
+③ 机读清单重冻，8 个目标全部带 `deferral` 块。**本清单的 `wave/status` 未变**（口径不漂移），变的只是「延后必须留痕」。

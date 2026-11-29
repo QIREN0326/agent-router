@@ -44,3 +44,13 @@
 node scripts/license-check.mjs          # G3 门：NOTICE/文件头/ruvocal/三仓只读
 node scripts/license-check.mjs --json   # 机器可读，进 ledger
 ```
+
+## 6. M6 终检口径（已封版）
+
+轨道 A 的终检就是**同一套脚本、同一条命令**，不另立口径（避免「终检标准与每阶标准不同」的双标）：
+
+- `ruvocal` 终检 = `checkRuvocal()`，即「集成产物零引用 + 文档里只允许规则陈述句」；
+- 派生件终检 = `checkHeaders()` 的反向对齐（带 `Derived from` 头者必须在 NOTICE 记账）；
+- 三仓只读终检 = `checkUpstreams()`（`head==pin` 且 `git status --porcelain` 为空）。
+
+终检实测结论落在 `NOTICE.md` 文末「M6 终检（封版实证）」表 + `work/ledger-2026-11-29-M6.md`。

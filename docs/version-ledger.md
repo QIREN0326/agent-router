@@ -3,7 +3,21 @@
 > 采集时间：2026-11-29（本分支 `feat/alma-native`，从 `f001c26` 起）。
 > 纪律：本表只记录**实测值**；与 spec 计划值不一致的地方，标「实测偏差」并说明，不改规格。
 
-## 1. 本仓与 prod
+## 0. M5/M6 更新（当前真值）
+
+| 项 | 实测值 | 采集方式 |
+|---|---|---|
+| 分支 | `feat/alma-native`（`main` 与之同点，M5 已 FF 合流；M6 只在 feat 上提交） | `git branch --show-current` |
+| 封版 sha | `35581e8`（M1–M4 合流 517263d + M5 运维 hotfix G6-pid 动态化） | `git rev-parse --short HEAD` @ M6 开工 |
+| prod exe | `dist\router-prod.exe` → HardLink → `router-m4.exe`，sha16 `64f233683a72b67e` | 进程 `Path` / `.Target` / `sha256sum` |
+| prod 进程 | pid **96900**（`router-prod`，唯一） | `/health.pid` + `Get-Process` |
+| prod `/health` | `200 · ok:true · backend=pg · pg_target 127.0.0.1:5434 · strict_pg=false · head=35581e8 · head_source=env:ROUTER_EXE_HEAD · built_at=unknown` | `GET 127.0.0.1:3931/health` |
+| `VERSION` | `35581e8`（M6 **未改**） | `cat VERSION` |
+| watchdog | `misses=0` / `lastStatus=up`（M5 三周期 + M6 只读复核） | `logs/router-prod-watchdog.state.json` |
+| 测试基线（M6 实测） | `node --test` → tests **365** / pass **361** / fail **0** / skipped **4**（M6 新增 7 例：回滚总表门单测） | 本机全量跑 |
+| G2 | 封版提交前绿（`VERSION == HEAD == 35581e8`）；M6 提交后因 HEAD 前进而**红**，消红须下一 prod 窗口重启或 F3 合流成组写 `VERSION`（见 `docs/ci-gates.md` M6 行） | `node scripts/sync-version.mjs --check` |
+
+## 1. 本仓与 prod（M1 快照 · 历史）
 
 | 项 | 实测值 | 采集方式 | 说明 |
 |---|---|---|---|

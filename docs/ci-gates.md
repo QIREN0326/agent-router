@@ -12,7 +12,7 @@
 | **G5** | 仓库纪律门 | `git status --porcelain`；`git rev-list --left-right --count qr/main...HEAD` | 提交前工作区有改动（属预期）；提交后干净，与 qr 同步 |
 | **G6** | prod 只读观测门 | `GET 127.0.0.1:3931/health`；进程 93744；`logs/router-prod-watchdog.state.json` | 绿：200 / pid 93744 / misses=0（只读） |
 | **G7** | 契约快照门 | `node scripts/schema-snapshot.mjs --check` | 绿：10 工具 + 预留位（15 错误码 / C4 3 工具 / P3 2 工具 / P4 2 工具）diff=0 |
-| **G8** | 决策对拍门 | M1 四件（权限/图/路由/标签）+ M2 五件（准入/claims/状态/会话/MCP直连）+ M3 三件（就绪/唤醒/租约）+ M4 三件（双轨派发对拍/退役清单/ P3-P4 结算预算）+ `scripts/sched-compare.mjs` + `scripts/retirement-scan.mjs --check` | M1 绿；M2 扩 9 文件；M3 扩 12 文件；**M4 扩 15 文件 + 退役清单门**（见 `scripts/gates.mjs` G8） |
+| **G8** | 决策对拍门 | M1 四件（权限/图/路由/标签）+ M2 五件（准入/claims/状态/会话/MCP直连）+ M3 三件（就绪/唤醒/租约）+ M4 三件（双轨派发对拍/退役清单/ P3-P4 结算预算）+ **M6 回滚总表**+ `scripts/sched-compare.mjs` + `scripts/retirement-scan.mjs --check` + `scripts/rollback-matrix.mjs --check` | M1 绿；M2 扩 9 文件；M3 扩 12 文件；**M4 扩 15 文件 + 退役清单门**；**M6 增回滚总表门（18 行 ⇄ 代码一致）**（见 `scripts/gates.mjs` G8） |
 
 ## 门 × 阶（M1 行）
 
@@ -68,6 +68,36 @@
 
 > M4 的 `G2` 仍为「红 + 已登记」：`VERSION` 是 prod 运行时真相源，改它 = 触 prod，与「M5 前零触 prod」冲突。
 > 处置窗口见 `docs/version-ledger.md` §1（M5 切流时由 Operator 与新 exe 一并落位）。
+
+## 门 × 阶（M5 行）
+
+| 门 | M5 要求 | 状态 |
+|---|---|---|
+| G1 | ● | 绿（**358 / 354 / 0 / 4**；切前切后两次跑一致） |
+| G2 | ● | **绿**：M5 窗口内 `sync-version.mjs` 写 `VERSION 13d8bce → 517263d`（→ hotfix 后 `35581e8`），`--check` exit 0；与「切流成组」执行，避免 head 漂移 |
+| G3 | ● | 绿（NOTICE 16 条目；ruvocal=0；三仓 pin 未漂） |
+| G4 | ● | 绿（`verdict=PASS p2p=322 f2p=1`；M4/M5 新增用例未并入旧冻结基线） |
+| G5 | ● | 绿（提交后 `git status --porcelain` 空、`qr/main...HEAD = 0 0`） |
+| G6 | ● | 绿（只读：`pid 96900 alive · /health 200 head=35581e8 backend=pg pg=5434 · watchdog misses=0`；M5 hotfix 后 **pid 改为运行时解析**，不再硬编码 93744） |
+| G7 | ● | 绿（reserved 不变，diff=0） |
+| G8 | ● | 绿（15 文件专项 + sched-compare 差异=0 + 退役清单门 8 目标/死链=0） |
+
+## 门 × 阶（M6 行 · 封版）
+
+| 门 | M6 要求 | 状态 |
+|---|---|---|
+| G1 | ● | 绿（**365 / 361 / 0 / 4**；M6 新增 7 例 = 回滚总表门单测 `core/test-rollback-matrix.mjs`） |
+| G2 | ● | **绿于封版提交前（head=35581e8）**；M6 自身提交后 `VERSION`(35581e8) != 新 HEAD → **红，属已知冻结耦合**：`VERSION` 是 prod 运行时真相源，M6 授权内「`VERSION` 不动 / 零触 prod」⇒ 不能在 M6 内消红。消红 = 下一 prod 窗口由 Operator 重启（`ROUTER_EXE_HEAD` 启动时冻结，见 `docs/deployment-checklist.md` §1.1）或 F3 签字合 main 后成组写 `VERSION` |
+| G3 | ● | 绿（NOTICE **终版**：16 条目「实际改动文件」列填齐、ruvocal=0 终检、三仓 pin 复核、逐字件=0） |
+| G4 | ● | 绿（`verdict=PASS p2p=322 f2p=1`；M6 新用例不回灌旧基线，扩基线须双签） |
+| G5 | ● | 绿（提交后复核 + 推 `qr/feat/alma-native`） |
+| G6 | ● | 绿（只读：`pid 96900 · head=35581e8 · backend=pg/5434 · watchdog misses=0`；M6 全程零重启、零重指） |
+| G7 | ● | 绿（tools 快照未动，diff=0） |
+| G8 | ● | 绿（15 文件专项 + sched-compare 差异=0 + 退役清单门 8 目标/死链=0/**延后登记齐** + **回滚总表门 18 行与代码一致**） |
+
+> M6 的 **G2 红是「时间戳式」红**（`VERSION` 冻结在 M5 封版 sha、HEAD 前进了 M6 提交），不是版本双源、不是 prod 异常：
+> prod `/health.head` 仍为 `35581e8`、`backend=pg`、watchdog `misses=0`，且 M6 未改任何运行路径代码（只改 `docs/` + 门禁脚本 + 单测）。
+> 这条耦合与 `recheck-m5.sh` 的 #2/#3/#13 同源（脚本用**当前 git HEAD** 当判据），已在 `work/ledger-2026-11-29-M6.md` §5 如实登记。
 
 ## 为什么 G2 在 M1 记「红 + 原因」而不是硬改绿
 

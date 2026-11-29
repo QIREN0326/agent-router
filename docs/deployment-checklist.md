@@ -1,9 +1,10 @@
-# 部署清单（M4）· 降级登记 · 手工验收记录
+# 部署清单（M4 建 · M5 实测 · M6 封版回写）· 降级登记 · 手工验收记录
 
 > 纪律：**降级必须写进本清单**（计划 §2 裁决）——凡「可裁点走 skill 规则 + 手工验收」的，逐条登记落点、验收方式、责任人、M5 交办。
 > 红线：M5 前零触 prod（`dist/router.exe` 不覆盖、pid 93744 / PG / watchdog 只读）、不碰 secrets、`VERSION` 不动。
+> **M6 回写说明**：§1 的「M4 状态」列保留为历史快照，**当前真值见 §1.1（M5 切流实测）**；启动面三清单见 §6（M5 §9.4 交办项，M6 落档）。
 
-## 1. 部署面（M4 交付形态）
+## 1. 部署面（M4 交付形态 · 历史快照）
 
 | 项 | M4 状态 | 说明 |
 |---|---|---|
@@ -13,6 +14,22 @@
 | P4 预算 hardstop | 已挂（monitor 默认） | `BudgetBook` + `reservation`；`ROUTER_GOVERNANCE_MODE=enforce` 才硬停 |
 | prod exe | **新 exe 已就绪、未切流**（`dist/router.exe` 零改动） | S7a 已由 Operator 打包 `dist/router-m4.exe`（sha16 `64f233683a72b67e` · 94138368 B · `/health` 200 零桩自检过）；M5 窗口才切流，见 §5 |
 | `VERSION` | **未改**（13d8bce） | G2 红 + 已登记，M5 切流窗口由 Operator 结 |
+
+### 1.1 部署面（M5 切流实测 · 当前真值）
+
+| 项 | 实测值（M5 收口） | 采集方式 |
+|---|---|---|
+| prod 运行件 | `dist\router-prod.exe`（稳定链 **HardLink → `router-m4.exe`**，同字节 sha16 `64f233683a72b67e`） | 进程 `Path` + `(Get-Item ...).Target` + `sha256sum` |
+| prod 进程 | 唯一 `router-prod`，pid **96900** | `/health.pid` + `Get-Process` |
+| `/health` | `ok:true` · `backend=pg` · `pg_target 127.0.0.1:5434` · `strict_pg=false` · `head=35581e8` · `head_source=env:ROUTER_EXE_HEAD` · `pages=true` · `degraded_reason=null` | `GET 127.0.0.1:3931/health` |
+| `VERSION` | `35581e8`（= 切流时 git HEAD） | `cat VERSION` |
+| 构建物 | `dist/router-m4.exe` sha16 `64f233683a72b67e` · 94138368 B | `sha256sum` / `ls -l` |
+| 回滚件 | `router-l20.exe` sha16 `b193c5796ca22eec`（在位未删）；更退一档 `router.exe` `64676a990c8eb8a3` | `sha256sum` |
+| watchdog | 三个连续自然 5 分钟周期 `misses=0` / `lastStatus=up` / `procs=1` | `logs/router-prod-watchdog.state.json` |
+| 八门 | **8/8 PASS · head=35581e8** | `node scripts/gates.mjs` |
+| 回滚 RTO | 停 0.75s + 重指 443ms + 起/200 1.8s ≈ **3 秒**（≤5 分钟判据） | M5 账本 §7 |
+
+> 切流后**残留口径**（M5 §9 登记，非阻断）：`built_at=unknown`（`head` 正确）；`ROUTER_EXE_HEAD` 在进程启动时冻结 → 每次 `VERSION` 变更后需**重启**才反映到 `/health.head`。M6 只改文档/门禁脚本，未重启 prod、未改 `VERSION`，故 `/health.head` 仍为 `35581e8`（M5 封版 sha）。
 
 ## 2. 降级登记（P5 / C3 / R5）
 
@@ -87,3 +104,27 @@ final        {"runId":"r5-drill","limit":8,"spent":7,"state":"RUNNING"}
 | 4 | 回滚点：`-Target router-l20.exe`（回到当前 prod exe）、`ROUTER_SCHED=legacy`、`ROUTER_GOVERNANCE=off` | 三条均已演练（§4） |
 
 > 未做第 2 步而只换 exe 文件 = `head` 回落到 `VERSION`（13d8bce），G2 仍红。这是 M4 阶段刻意不动 `VERSION` 的直接后果，已登记。
+
+## 6. 启动面清单（M5 实测封版 · M6 回写，M5 §9.4 交办项）
+
+prod 启动面共 **3 处**，缺任一 = 切流不生效或 `/health.head` 漂移。三处均为**机器状态**（非仓库代码），回退手段与实测值如下：
+
+| # | 面 | M5 前 | 现役值（实测） | 回退 |
+|---|---|---|---|---|
+| 1 | 稳定链 `D:\HermesData\agent-router-fork\dist\router-prod.exe` | HardLink → `router-l20.exe` | **HardLink → `router-m4.exe`**（同字节 `64f233683a72b67e`；本机无 symlink 权限，走既有硬链回退） | `New-RouterProdSymlink.ps1 -Target router-l20.exe`（秒级） |
+| 2 | VBS 启动器 `D:\HermesData\router-prod\routerprod_launch.vbs`（`RouterProd` / `RouterProdBoot` 两个登录任务都走它） | 硬编码 `router-l20.exe` | 走**稳定链** `router-prod.exe`；`ROUTER_EXE_HEAD` 由 `VERSION` **单源读取后注入**（不硬编码版本值）+ 注入 `ROUTER_VERSION_FILE`；原 TMP/TEMP 硬化保留 | 备份 `work/m5-2026-11-29/12-routerprod_launch.vbs.bak-pre-M5` |
+| 3 | watchdog exe 口径（`router-prod-watchdog.ps1` 的 `$DefaultExe`） | 默认 `router-l20.exe` | **不改仓库代码**：HKCU `ROUTER_EXE=<...>\dist\router-prod.exe` + `ROUTER_VERSION_FILE=<...>\VERSION`（机制声明 env > param > default；task 上下文实测生效） | `setx ROUTER_EXE ""` / `setx ROUTER_VERSION_FILE ""` |
+
+**纪律（M5 事故 1 的永久纠正）**：停 prod 一律 `cmd //c "taskkill /PID <pid>"`——Git Bash(MSYS) 会把 `/PID` 改写成路径，导致旧实例未停、双实例抢单端口。
+
+**顺序不可换**：运行中的镜像被 Windows 锁住 → **先停进程，再重指链接，最后拉起**。
+
+## 7. 回滚与封版索引
+
+| 索引 | 文件 |
+|---|---|
+| 回滚总表（封版，开关 ⇄ 代码一致门） | `docs/rollback-matrix.md` + `docs/retirement/rollback-matrix.json`（`node scripts/rollback-matrix.mjs --check`） |
+| 退役清单（8 目标 / 两档 wave / 延后登记） | `docs/retirement/m4-retirement.json`（`node scripts/retirement-scan.mjs --check`） |
+| M5-deferred 续办评估 | `docs/m6-retirement.md` |
+| M5 切流账本（时间线 / 事故 / RTO） | `work/ledger-2026-11-29-M5.md` + `work/m5-2026-11-29/**` |
+| M6 封版账本 | `work/ledger-2026-11-29-M6.md` + `work/m6-2026-11-29/**` |
