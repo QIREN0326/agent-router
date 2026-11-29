@@ -36,3 +36,4 @@ desktop-app/.venv/
 desktop-app/build/
 desktop-app/dist/
 desktop-app/**/__pycache__/
+work/stress-newchain/

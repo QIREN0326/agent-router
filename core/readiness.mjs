@@ -15,11 +15,13 @@
  * @param {object} task Board 任务
  * @param {{ tasks: object[], activeTaskIds: Set<string>|string[], roster: string[],
  *           activeByAgent?: Record<string, number>, limits?: Record<string, number> }} world
+ * @param {Map<string,object>|null} [byId] 预建任务索引（可选）。全板判定时由调用方建一次传入，
+ *        避免每个任务重建 Map 造成 O(n²)；不传则按 world.tasks 现建（语义完全相同）。
  * @returns {{ task_id: string, decision: 'ready'|'blocked'|'dep-failed'|'followup-ready'|'queued'|'skip', reason: string, failed_dep?: string }}
  */
-export function judgeTask(task, world) {
+export function judgeTask(task, world, byId = null) {
   const active = world.activeTaskIds instanceof Set ? world.activeTaskIds : new Set(world.activeTaskIds || []);
-  const byId = new Map((world.tasks || []).map(t => [t.id, t]));
+  const index = byId || new Map((world.tasks || []).map(t => [t.id, t]));
   const roster = world.roster || [];
 
   if (active.has(task.id)) return { task_id: task.id, decision: 'skip', reason: 'already-active' };
@@ -31,9 +33,9 @@ export function judgeTask(task, world) {
   if (task.status !== 'pending') return { task_id: task.id, decision: 'skip', reason: `status=${task.status}` };
 
   // 依赖判定（与旧 Scheduler deps() 同判）：缺件/失败 → dep-failed；未完成 → blocked；全 done 且不再活跃 → ready
-  const blockers = (task.blocked_by || []).map(id => byId.get(id) || null);
+  const blockers = (task.blocked_by || []).map(id => index.get(id) || null);
   const failed = blockers.find(b => !b || b.status === 'failed');
-  if (failed) return { task_id: task.id, decision: 'dep-failed', reason: 'dependency failed or missing', failed_dep: failed?.id ?? (task.blocked_by || []).find(id => !byId.get(id)) };
+  if (failed) return { task_id: task.id, decision: 'dep-failed', reason: 'dependency failed or missing', failed_dep: failed?.id ?? (task.blocked_by || []).find(id => !index.get(id)) };
   const ready = blockers.every(b => b && b.status === 'done' && !active.has(b.id));
   if (!ready) return { task_id: task.id, decision: 'blocked', reason: 'dependency not finished' };
   return withConcurrency(task, world, { task_id: task.id, decision: 'ready', reason: 'deps satisfied' });
@@ -49,7 +51,9 @@ function withConcurrency(task, world, verdict) {
 
 /** 全板判定（board.tasks 顺序即旧 kick() 的遍历顺序 → ready 序天然对拍）。 */
 export function evaluateReadiness(world) {
-  return (world.tasks || []).map(t => judgeTask(t, world));
+  const tasks = world.tasks || [];
+  const byId = new Map(tasks.map(t => [t.id, t]));   // 索引建一次（O(n)），非每任务重建（O(n²)）
+  return tasks.map(t => judgeTask(t, world, byId));
 }
 
 /** ready 集合（decision ∈ ready/followup-ready）——与旧 Scheduler 启动集合对拍用。 */
@@ -66,8 +70,10 @@ export function simulateKick(world) {
   const active = new Set(world.activeTaskIds instanceof Set ? [...world.activeTaskIds] : (world.activeTaskIds || []));
   const activeByAgent = { ...(world.activeByAgent || {}) };
   const started = [], queued = [], blocked = [];
-  for (const task of world.tasks || []) {
-    const v = judgeTask(task, { ...world, activeTaskIds: active, activeByAgent });
+  const tasks = world.tasks || [];
+  const byId = new Map(tasks.map(t => [t.id, t]));   // 索引建一次（O(n)），非每任务重建（O(n²)）
+  for (const task of tasks) {
+    const v = judgeTask(task, { ...world, activeTaskIds: active, activeByAgent }, byId);
     if (v.decision === 'ready' || v.decision === 'followup-ready') {
       started.push(task.id);
       active.add(task.id);

@@ -77,15 +77,24 @@ export class AlmaScheduler extends EventEmitter {
   /**
    * 单遍增量派发（幂等）：按 board.tasks 顺序判定，启动即占并发位
    * ——与 readiness.simulateKick 同构，故可对拍。
+   *
+   * 性能注记：任务索引（byId）整轮只建一次（判定层 judgeTask 支持传入预建索引），
+   * 避免每任务重建 Map 造成的 O(n²)。若派发过程中板任务数发生变化（理论上不会：
+   * 本轮只改任务状态不增删任务），索引会按新长度重建以保持语义等价。
    */
   kick() {
     if (this.stopped || this.kicking) return;
     this.kicking = true;
     try {
-      for (const task of [...this.board.tasks]) {
+      const tasks = [...this.board.tasks];
+      let byId = new Map(tasks.map(t => [t.id, t]));
+      for (const task of tasks) {
         if (this.active.has(task.id)) continue;
+        if (this.board.tasks.length !== byId.size) {
+          byId = new Map(this.board.tasks.map(t => [t.id, t]));   // 板任务集变化 → 索引重建
+        }
         const followup = followupOf(task);
-        const verdict = judgeTask(task, this.world());
+        const verdict = judgeTask(task, this.world(), byId);
         if (verdict.decision === 'ready' || verdict.decision === 'followup-ready') {
           this.queued.delete(task.id);
           this.start(task, followup);
