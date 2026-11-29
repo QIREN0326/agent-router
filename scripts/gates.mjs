@@ -98,15 +98,18 @@ if (reportFile && fs.existsSync(reportFile)) {
 // G6 prod 只读观测门（零写入）
 {
   const health = httpJson('http://127.0.0.1:3931/health');
-  const pidAlive = pidRunning(93744);
+  // M5（Operator 运维提交）：prod pid 是运行时事实（切流/重启必变），不得硬编码 93744。
+  // 显式 --pid / ROUTER_PROD_PID 优先；缺省取 /health 自报 pid，并校验该 pid 存活（仍只读、零写入）。
+  const expectedPid = Number(opt('--pid', process.env.ROUTER_PROD_PID || 0)) || (health ? Number(health.pid) || 0 : 0);
+  const pidAlive = expectedPid > 0 && pidRunning(expectedPid);
   const stateFile = path.join(ROOT, 'logs', 'router-prod-watchdog.state.json');
   let watchdog = null;
   try { watchdog = JSON.parse(fs.readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, '')); } catch { /* 缺失即报 */ }
-  const ok = !!health && health.ok === true && health.pid === 93744 && pidAlive && watchdog && watchdog.misses === 0;
+  const ok = !!health && health.ok === true && health.pid === expectedPid && pidAlive && watchdog && watchdog.misses === 0;
   record({
     gate: 'G6', name: 'prod 只读观测门', ok,
-    detail: `pid93744=${pidAlive ? 'alive' : 'down'} · /health=${health ? `200 head=${health.head} backend=${health.backend} pg=${health.pg_target?.port}` : 'unreachable'} · watchdog misses=${watchdog?.misses ?? 'n/a'} status=${watchdog?.lastStatus ?? 'n/a'}`,
-    evidence: 'GET http://127.0.0.1:3931/health（只读）+ Get-Process 93744 + logs/router-prod-watchdog.state.json'
+    detail: `pid${expectedPid}=${pidAlive ? 'alive' : 'down'} · /health=${health ? `200 head=${health.head} backend=${health.backend} pg=${health.pg_target?.port}` : 'unreachable'} · watchdog misses=${watchdog?.misses ?? 'n/a'} status=${watchdog?.lastStatus ?? 'n/a'}`,
+    evidence: 'GET http://127.0.0.1:3931/health（只读）+ Get-Process <pid> + logs/router-prod-watchdog.state.json'
   });
 }
 
