@@ -16,15 +16,15 @@ import { SettingsStore } from './settings-store.mjs';
 
 /** R4 校准结果固化的臂清单（闸门值，本文件不复算统计）。 */
 export const L2_ARMS = Object.freeze([
-  { id: 'dispatch', kind: 'dispatch', description: 'herdr 席位派发（R4 转正：Wilson 下界 0.512 > 基线 0.439+0.02）', enabled: true, calibrated: true },
+  { id: 'dispatch', kind: 'dispatch', description: '派单执行臂（本地 CLI 席位直调；R4 闸门值沿用历史标定：Wilson 下界 0.512 > 基线 0.439+0.02）', enabled: true, calibrated: true },
   { id: 'local', kind: 'local', description: '本地 CLI 席位（R4 保持关闭：ci-not-separated）', enabled: false, calibrated: false },
   { id: 'direct', kind: 'direct', description: '直连 provider（R4 保持关闭：below-baseline）', enabled: false, calibrated: false },
   { id: 'ext-cowork', kind: 'external', description: 'ext-cowork（R4 保持关闭：insufficient-trials）', enabled: false, calibrated: false }
 ]);
 
-/** 席位 → 执行臂（用于把实际执行者映射到 R4 的臂空间）。 */
+/** 席位 → 执行臂（用于把实际执行者映射到 R4 的臂空间）。
+ *  M1 起 herdr 席位已退役：不再有 pane 执行臂；codex = 直连 provider，其余 = 本地 CLI。 */
 export function armOfSeat(seat) {
-  if (seat === 'herdr') return 'dispatch';
   if (seat === 'codex') return 'direct';
   return 'local';
 }

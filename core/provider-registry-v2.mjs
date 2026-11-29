@@ -1,53 +1,56 @@
 // OWNER: FACTORY
 // S1 注册表 v2：provider/seat 行 = {kind, command, capability_flags[], healthcheck, fallback_order}
-// 数据来源：core/agent-providers.json（席位/组）+ 本机 herdr 实况（pane 现查，不缓存）。
-// 只做「席位解析 + 健康检查 + fallback 映射」；派发仍由 router.mjs / scheduler 负责。
+// 数据来源：core/agent-providers.json（席位/组）。
+//
+// M1 变更（零 Hermes 铁律）：席位 kind 从 `herdr-pane` 改为 `local-cli`——本地直调，不再经外部 herdr 席位，
+// 本文件也不再 import lib/herdr.mjs（不现查 pane、不缓存 pane）。健康度只认**注入的可用性集合**，
+// 本模块自己绝不发起外部探测（探测责任在调用方，且必须显式传入）。
+// 只做「席位解析 + fallback 映射」；派发仍由 router.mjs / scheduler 负责。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAgentList } from '../lib/herdr.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SEATS_CONFIG_PATH = path.join(HERE, 'agent-providers.json');
 
-// 本地五席（与 core/agent-providers.json 的 seats 对齐）。kind=herdr-pane：命令模板只作审计展示，
-// 真派发走 lib/herdr.mjs（pane_id 每轮现查，禁止硬编码/缓存）。
+// 本地五席（与 core/agent-providers.json 的 seats 对齐）。kind=local-cli：命令模板只作审计展示，
+// 真派发走 router.mjs 的 RUNNERS（本地 CLI spawn），无 pane 解析、无外部席位租约。
 export const REGISTRY_V2 = Object.freeze({
-  version: 2,
+  version: 3,
   seats: {
     opencode: {
-      kind: 'herdr-pane',
-      command: 'herdr agent prompt <pane>',
+      kind: 'local-cli',
+      command: 'opencode run <prompt>',
       capability_flags: ['code', 'ui', 'tools', 'long-run'],
-      healthcheck: { kind: 'agent-list', agent: 'opencode', pick: 'oldest-idle' },
+      healthcheck: { kind: 'local-cli', bin: 'opencode' },
       fallback_order: ['kilo', 'cline', 'omp']
     },
     kilo: {
-      kind: 'herdr-pane',
-      command: 'herdr agent prompt <pane>',
+      kind: 'local-cli',
+      command: 'kilo run <prompt>',
       capability_flags: ['code', 'refactor', 'tools'],
-      healthcheck: { kind: 'agent-list', agent: 'kilo', pick: 'oldest-idle' },
+      healthcheck: { kind: 'local-cli', bin: 'kilo' },
       fallback_order: ['opencode', 'cline']
     },
     omp: {
-      kind: 'herdr-pane',
-      command: 'herdr agent prompt <pane>',
+      kind: 'local-cli',
+      command: 'omp run <prompt>',
       capability_flags: ['code', 'review', 'tools'],
-      healthcheck: { kind: 'agent-list', agent: 'omp', pick: 'oldest-idle' },
+      healthcheck: { kind: 'local-cli', bin: 'omp' },
       fallback_order: ['opencode', 'cline']
     },
     cline: {
-      kind: 'herdr-pane',
-      command: 'herdr agent prompt <pane>',
+      kind: 'local-cli',
+      command: 'cline run <prompt>',
       capability_flags: ['review', 'code', 'tools'],
-      healthcheck: { kind: 'agent-list', agent: 'cline', pick: 'oldest-idle' },
+      healthcheck: { kind: 'local-cli', bin: 'cline' },
       fallback_order: ['kilo', 'opencode']
     },
     pi: {
-      kind: 'herdr-pane',
-      command: 'herdr agent prompt <pane>',
+      kind: 'local-cli',
+      command: 'pi run <prompt>',
       capability_flags: ['quick', 'summary', 'chat'],
-      healthcheck: { kind: 'agent-list', agent: 'pi', pick: 'oldest-idle' },
+      healthcheck: { kind: 'local-cli', bin: 'pi' },
       fallback_order: ['omp', 'opencode']
     }
   }
@@ -90,49 +93,54 @@ export function matchStrategy(intent) {
   return STRATEGY_ROUTES.find(r => r.id === 'local-default');
 }
 
+const normalizeAvailable = available => {
+  if (available === null || available === undefined) return null;
+  if (available instanceof Set) return available;
+  if (Array.isArray(available)) return new Set(available.map(s => String(s)));
+  return null;
+};
+
 /**
- * 席位健康检查（纯函数，live 可注入）。
- * live = parseAgentList 的输出（[{paneId, agent, agentStatus, focused, ...}]）。
- * 规则：同 agent 的 pane 里优先 idle/done 且未聚焦；working 视为忙（可 fallback）。
+ * 席位健康检查（纯函数，**不发起任何外部探测**）。
+ * @param {string} seat
+ * @param {{available?: string[]|Set<string>|null, registry?: object}} opts
+ *   available = 调用方注入的可用席位集合；null/缺省 = 未探测 → 一律视为可用（不虚构「不可用」）。
  */
-export function healthcheckSeat(seat, { live = null, registry = REGISTRY_V2 } = {}) {
+export function healthcheckSeat(seat, { available = null, registry = REGISTRY_V2 } = {}) {
   const row = registry.seats?.[seat];
   if (!row) return { ok: false, seat, reason: 'unknown-seat' };
-  if (row.kind !== 'herdr-pane') return { ok: true, seat, paneId: null, reason: 'non-pane' };
-  if (!Array.isArray(live)) return { ok: false, seat, reason: 'no-live-list' };
-  const mine = live.filter(a => a.agent === seat);
-  if (!mine.length) return { ok: false, seat, reason: 'no-pane' };
-  const usable = mine.filter(a => !a.focused && a.agentStatus !== 'working');
-  const chosen = (usable.length ? usable : mine.filter(a => a.agentStatus !== 'working'))[0] || null;
-  if (!chosen) return { ok: false, seat, reason: 'busy-or-focused', panes: mine.map(a => a.paneId) };
-  return { ok: true, seat, paneId: chosen.paneId, pane: chosen, reason: 'ok' };
+  const set = normalizeAvailable(available);
+  if (!set) return { ok: true, seat, reason: 'unprobed', kind: row.kind };
+  if (set.has(seat)) return { ok: true, seat, reason: 'available', kind: row.kind };
+  return { ok: false, seat, reason: 'not-available', kind: row.kind };
 }
 
 /**
  * 席位解析 + fallback：
  *   候选 = [requested, ...seat.fallback_order]；逐个 healthcheck，首个可用即命中。
- * 返回 { seat, paneId, fallback, skipped:[{seat, reason}], strategy }（fallback=true 即命中一次降级）。
+ * 返回 { seat, fallback, skipped:[{seat, reason}], strategy }（fallback=true 即命中一次降级）。
  */
-export function resolveSeat(requested, { live = null, intent = '', registry = REGISTRY_V2 } = {}) {
+export function resolveSeat(requested, { available = null, intent = '', registry = REGISTRY_V2 } = {}) {
   const strategy = matchStrategy(intent || requested);
   const row = registry.seats?.[requested];
   const chain = [requested, ...(row?.fallback_order || [])];
   const skipped = [];
   for (let i = 0; i < chain.length; i++) {
     const seat = chain[i];
-    const hc = healthcheckSeat(seat, { live, registry });
+    const hc = healthcheckSeat(seat, { available, registry });
     if (hc.ok) {
-      return { seat, paneId: hc.paneId, fallback: i > 0, fallbackFrom: i > 0 ? requested : null, skipped, strategy: strategy?.id || null };
+      return { seat, fallback: i > 0, fallbackFrom: i > 0 ? requested : null, skipped, strategy: strategy?.id || null };
     }
     skipped.push({ seat, reason: hc.reason });
   }
-  return { seat: null, paneId: null, fallback: false, skipped, strategy: strategy?.id || null, error: 'no-healthy-seat' };
+  return { seat: null, fallback: false, skipped, strategy: strategy?.id || null, error: 'no-healthy-seat' };
 }
 
 /** 策略行 → 注册表行快照（供 /router-ops 与测试展示） */
 export function registrySnapshot() {
   return {
     version: REGISTRY_V2.version,
+    retired_kinds: ['herdr-pane'],
     seats: Object.entries(REGISTRY_V2.seats).map(([name, r]) => ({
       name, kind: r.kind, command: r.command, capability_flags: [...r.capability_flags],
       healthcheck: r.healthcheck, fallback_order: [...r.fallback_order]

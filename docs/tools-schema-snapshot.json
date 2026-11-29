@@ -1,0 +1,235 @@
+{
+  "schema": "tools-schema-snapshot/v1",
+  "generatedFrom": "core/tools.mjs",
+  "reserved": {
+    "p1_error_codes": [
+      "ADMISSION_DENIED_UNKNOWN_TASK",
+      "ADMISSION_DENIED_UNKNOWN_ASSIGNEE",
+      "ADMISSION_DENIED_ROSTER_MISMATCH",
+      "ADMISSION_DENIED_TASK_NOT_PENDING",
+      "ADMISSION_DENIED_DEPENDENCY_UNMET",
+      "ADMISSION_DENIED_DEPENDENCY_FAILED",
+      "ADMISSION_DENIED_CONCURRENCY_EXCEEDED",
+      "ADMISSION_DENIED_PERMISSION_CEILING",
+      "ADMISSION_DENIED_GUARD_BLOCKED",
+      "ADMISSION_DENIED_BUDGET_EXHAUSTED",
+      "ADMISSION_DENIED_LEASE_HELD",
+      "ADMISSION_DENIED_WORKSPACE_DIRTY",
+      "ADMISSION_DENIED_PLAN_GRAPH_INVALID",
+      "ADMISSION_DENIED_VERIFICATION_MISSING",
+      "ADMISSION_DENIED_IDEMPOTENCY_DUPLICATE"
+    ],
+    "c4_tool_placeholders": [
+      {
+        "name": "open_session",
+        "status": "reserved",
+        "receipt_levels": [
+          "accepted",
+          "progress",
+          "terminal"
+        ],
+        "note": "M2：单例 stdio 会话开启（复用已有会话，不重开进程）"
+      },
+      {
+        "name": "send_session",
+        "status": "reserved",
+        "receipt_levels": [
+          "accepted",
+          "progress",
+          "terminal"
+        ],
+        "note": "M2：向会话投递一轮输入并回三级回执"
+      },
+      {
+        "name": "close_session",
+        "status": "reserved",
+        "receipt_levels": [
+          "accepted",
+          "terminal"
+        ],
+        "note": "M2：关闭会话并落终态回执"
+      }
+    ]
+  },
+  "tools": {
+    "cancel_task": {
+      "description": "(manager mode: manager only; peer mode: the task's creator or the manager) Cancel a pending or running task. A running subagent session is terminated and the task is marked failed; changes it already made are left in place for you to inspect.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional. Why the task is cancelled"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    "create_task": {
+      "description": "Launch a subagent on a self-contained task. The task is dispatched to the assignee automatically and runs in a fresh session that does not share your context. Returns the task ID immediately; the completion event (with the subagent's full report) goes to the main agent, and in peer mode also to the creator's mailbox. Permissions: manager mode — manager only; peer mode (平等互联) — every member.\n\nWhen to use: the work is large enough to split into independent parts that can run in parallel, or the user asks for a specific agent.\nWhen NOT to use: small changes or anything you can finish in a few tool calls (do it yourself); work that needs back-and-forth with the user; parts that would edit the same files as another running task.\n\nUsage notes:\n- Write the spec like a brief for a capable colleague with no context: goal, relevant files, constraints, and how to verify.\n- Launch independent tasks together so they run concurrently; use blocked_by to order dependent ones.\n- The result is not shown to the user. Summarize it for them when it arrives.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "A short (3-10 word) title for the task"
+          },
+          "spec": {
+            "type": "string",
+            "description": "Complete instructions for the subagent: goal, relevant files and context, constraints, and how to verify the result"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "Roster member to run the task (see get_roster); \"manager\" means you will do it yourself"
+          },
+          "blocked_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. IDs of tasks that must finish successfully before this one starts"
+          },
+          "isolated": {
+            "type": "boolean",
+            "description": "Optional. Run the task in its own git worktree and merge it back when done. Use for risky or experimental changes; by default tasks run directly in the shared working directory"
+          }
+        },
+        "required": [
+          "title",
+          "spec",
+          "assignee"
+        ]
+      }
+    },
+    "finish_run": {
+      "description": "(manager only, goal mode) End the whole run once the overall goal is achieved and nothing needs follow-up. Writes the closing summary; the router then shuts down.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Closing summary: whether the goal was met, each task's outcome, and anything left open"
+          }
+        },
+        "required": [
+          "summary"
+        ]
+      }
+    },
+    "followup_task": {
+      "description": "Ask the subagent that ran a finished task to continue it. When possible the subagent's original session is resumed; otherwise the original spec and previous report are injected into a new session. Use this to extend or correct a task; use create_task for unrelated new work. Permissions: manager mode — manager only; peer mode — the task's creator (or the manager).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "ID of the task to continue"
+          },
+          "message": {
+            "type": "string",
+            "description": "New instructions only: what to do next and how to verify it"
+          }
+        },
+        "required": [
+          "task_id",
+          "message"
+        ]
+      }
+    },
+    "get_roster": {
+      "description": "List the team: member names, roles, and what each is good at.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    "get_task": {
+      "description": "Get the full details of one task: spec, status, report, and artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    },
+    "list_tasks": {
+      "description": "List every task on the board with its status and assignee.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    "read_inbox": {
+      "description": "Read your unread messages. Messages are marked as read after this call.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    "send_message": {
+      "description": "Send a message to a team member, \"manager\", or \"*\" (everyone). Use it to ask a question, report a blocker, or hand over context. Messages to the manager are delivered immediately; subagents see theirs when they call read_inbox.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Recipient: a member name, \"manager\", or \"*\""
+          },
+          "content": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Optional. Related task ID"
+          }
+        },
+        "required": [
+          "to",
+          "content"
+        ]
+      }
+    },
+    "update_task": {
+      "description": "Report on a task. Subagents: your task is marked done automatically when your session ends and your final reply becomes the report, so you only need this to report failure (status=\"failed\" with the reason) or to attach a structured result and artifacts. The manager uses it to complete tasks assigned to \"manager\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "failed"
+            ]
+          },
+          "result": {
+            "type": "string",
+            "description": "What changed, which files, and how it was verified (or why it failed)"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths of key files produced or changed"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      }
+    }
+  }
+}

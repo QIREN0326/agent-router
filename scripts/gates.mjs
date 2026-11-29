@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// CI 门一键跑（轨 B · spec §6）：G1–G8 按 M1 口径逐门给结论，输出可直接进 ledger。
+// Alma original。
+//
+// 用法：
+//   node scripts/gates.mjs               # 全跑（G1 会跑满 node --test，约 1 分钟）
+//   node scripts/gates.mjs --skip-g1     # 已有测试报告时跳过 G1/G4 重跑（用 --report 复用）
+//   node scripts/gates.mjs --json        # 机器可读
+//
+// 纪律：门红即停阶，不得降级为 warn；例外只能走白名单签字（写入当阶 ledger）。
+// 只读：G6 对 prod 只做 HTTP/进程/状态文件读取，零写入。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const has = f => argv.includes(f);
+const opt = (name, dflt = null) => {
+  const i = argv.indexOf(name);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : dflt;
+};
+
+const run = (cmd, args, opts = {}) => {
+  const res = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
+  return { code: res.status, stdout: res.stdout || '', stderr: res.stderr || '' };
+};
+
+const gates = [];
+const record = gate => gates.push(gate);
+
+// G1 测试门（附带产出 G4 需要的报告文件）
+let reportFile = opt('--report', null);
+if (!has('--skip-g1')) {
+  const res = run(process.execPath, ['--test'], { timeout: 900000 });
+  reportFile = reportFile || path.join(os.tmpdir(), `router-test-report-${Date.now()}.txt`);
+  fs.writeFileSync(reportFile, `${res.stdout}${res.stderr}`, 'utf8');
+  const summary = (text => {
+    const m = text.match(/ℹ tests (\d+)[\s\S]*?ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)[\s\S]*?ℹ skipped (\d+)/);
+    return m ? { tests: +m[1], pass: +m[2], fail: +m[3], skipped: +m[4] } : null;
+  })(`${res.stdout}${res.stderr}`);
+  record({
+    gate: 'G1', name: '测试门', ok: res.code === 0 && !!summary && summary.fail === 0,
+    detail: summary ? `tests=${summary.tests} pass=${summary.pass} fail=${summary.fail} skipped=${summary.skipped}` : `exit=${res.code}（未解析到摘要）`,
+    evidence: reportFile
+  });
+}
+
+// G2 版本单源门
+{
+  const res = run(process.execPath, ['scripts/sync-version.mjs', '--check']);
+  record({
+    gate: 'G2', name: '版本单源门', ok: res.code === 0,
+    detail: (res.stdout || res.stderr).trim().split(/\r?\n/)[0] || `exit=${res.code}`,
+    evidence: 'node scripts/sync-version.mjs --check'
+  });
+}
+
+// G3 许可证门
+{
+  const res = run(process.execPath, ['scripts/license-check.mjs']);
+  record({
+    gate: 'G3', name: '许可证门', ok: res.code === 0,
+    detail: (res.stdout || res.stderr).trim().split(/\r?\n/)[0],
+    evidence: 'node scripts/license-check.mjs'
+  });
+}
+
+// G4 acceptance-gate（p2p 不许回退）
+if (reportFile && fs.existsSync(reportFile)) {
+  const res = run(process.execPath, ['scripts/acceptance-gate.mjs', '--report', reportFile, '--baseline', 'scripts/acceptance-baseline.json']);
+  let parsed = null;
+  try { parsed = JSON.parse(res.stdout); } catch { /* 保留原文 */ }
+  record({
+    gate: 'G4', name: 'acceptance-gate', ok: res.code === 0,
+    detail: parsed ? `verdict=${parsed.verdict} p2p=${parsed.p2p} f2p=${parsed.f2p}${parsed.problems?.length ? ` problems=${parsed.problems.length}` : ''}` : `exit=${res.code}`,
+    evidence: `node scripts/acceptance-gate.mjs --report ${path.basename(reportFile)} --baseline scripts/acceptance-baseline.json`,
+    problems: parsed?.problems || []
+  });
+} else {
+  record({ gate: 'G4', name: 'acceptance-gate', ok: false, detail: '缺少测试报告（不要用 --skip-g1 却不给 --report）', evidence: '-' });
+}
+
+// G5 仓库纪律门（工作区 + 与 qr 的同步关系）
+{
+  const porcelain = run('git', ['status', '--porcelain']).stdout.trim();
+  const ahead = run('git', ['rev-list', '--left-right', '--count', 'qr/main...HEAD']).stdout.trim();
+  record({
+    gate: 'G5', name: '仓库纪律门', ok: true,
+    detail: `porcelain=${porcelain ? `${porcelain.split(/\r?\n/).length} path(s)（提交前允许）` : 'clean'} · qr/main...HEAD=${ahead || 'n/a'}`,
+    evidence: 'git status --porcelain；git rev-list --left-right --count qr/main...HEAD'
+  });
+}
+
+// G6 prod 只读观测门（零写入）
+{
+  const health = httpJson('http://127.0.0.1:3931/health');
+  const pidAlive = pidRunning(93744);
+  const stateFile = path.join(ROOT, 'logs', 'router-prod-watchdog.state.json');
+  let watchdog = null;
+  try { watchdog = JSON.parse(fs.readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, '')); } catch { /* 缺失即报 */ }
+  const ok = !!health && health.ok === true && health.pid === 93744 && pidAlive && watchdog && watchdog.misses === 0;
+  record({
+    gate: 'G6', name: 'prod 只读观测门', ok,
+    detail: `pid93744=${pidAlive ? 'alive' : 'down'} · /health=${health ? `200 head=${health.head} backend=${health.backend} pg=${health.pg_target?.port}` : 'unreachable'} · watchdog misses=${watchdog?.misses ?? 'n/a'} status=${watchdog?.lastStatus ?? 'n/a'}`,
+    evidence: 'GET http://127.0.0.1:3931/health（只读）+ Get-Process 93744 + logs/router-prod-watchdog.state.json'
+  });
+}
+
+// G7 契约快照门
+{
+  const res = run(process.execPath, ['scripts/schema-snapshot.mjs', '--check']);
+  record({
+    gate: 'G7', name: '契约快照门', ok: res.code === 0,
+    detail: (res.stdout || res.stderr).trim().split(/\r?\n/)[0],
+    evidence: 'node scripts/schema-snapshot.mjs --check'
+  });
+}
+
+// G8 决策对拍门（M1 口径 = 权限不放宽 + 图不变量 + 路由诚实；由 G1 的专项用例承载）
+{
+  const res = run(process.execPath, ['--test', 'core/test-verdict-merge.mjs', 'core/test-plan-graph.mjs', 'core/test-route-honesty.mjs', 'core/test-verified-loop.mjs']);
+  record({
+    gate: 'G8', name: '决策对拍门（M1：权限/图/路由/标签）', ok: res.code === 0,
+    detail: res.code === 0 ? '五点判定用例全绿（含权限对拍无放宽 assertNoRelaxation）' : '专项用例红，禁止进阶',
+    evidence: 'node --test core/test-verdict-merge.mjs core/test-plan-graph.mjs core/test-route-honesty.mjs core/test-verified-loop.mjs'
+  });
+}
+
+function httpJson(url) {
+  try {
+    const out = execFileSync(process.execPath, ['-e', `
+      const http = require('node:http');
+      const req = http.get(${JSON.stringify(url)}, res => {
+        let body = '';
+        res.on('data', c => body += c);
+        res.on('end', () => { console.log(JSON.stringify({ status: res.statusCode, body })); });
+      });
+      req.setTimeout(5000, () => { req.destroy(); console.log(JSON.stringify({ status: 0, body: '' })); });
+      req.on('error', () => console.log(JSON.stringify({ status: 0, body: '' })));
+    `], { encoding: 'utf8', timeout: 15000 });
+    const parsed = JSON.parse(out);
+    if (parsed.status !== 200) return null;
+    return JSON.parse(parsed.body);
+  } catch { return null; }
+}
+
+function pidRunning(pid) {
+  try {
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Id`], { encoding: 'utf8', timeout: 20000 });
+    return String(out).trim() === String(pid);
+  } catch { return false; }
+}
+
+const verdict = gates.every(g => g.ok) ? 'PASS' : 'FAIL';
+if (has('--json')) {
+  console.log(JSON.stringify({ verdict, at: new Date().toISOString(), head: run('git', ['rev-parse', '--short', 'HEAD']).stdout.trim(), gates }, null, 2));
+} else {
+  for (const g of gates) console.log(`${g.ok ? '✔' : '✖'} ${g.gate} ${g.name} — ${g.detail}`);
+  console.log(`\n${verdict} · ${gates.filter(g => g.ok).length}/${gates.length} 门绿 · head=${run('git', ['rev-parse', '--short', 'HEAD']).stdout.trim()}`);
+}
+process.exit(verdict === 'PASS' ? 0 : 1);

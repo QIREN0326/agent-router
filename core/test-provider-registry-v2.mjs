@@ -1,22 +1,22 @@
-// R1 · 注册表 v2 单测：字段契约 / 13 行策略 / fallback / 忙席跳过 / pane 漂移重解析
+// R1 · 注册表 v2 单测：字段契约 / 13 行策略 / fallback / 可用性注入 / 退役（零 Hermes）
+// M1 变更：席位 kind 由 herdr-pane 改为 local-cli；健康度只认注入的可用性集合，模块本身不发起外部探测。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { REGISTRY_V2, STRATEGY_ROUTES, registrySnapshot, resolveSeat, healthcheckSeat, matchStrategy } from '../core/provider-registry-v2.mjs';
-
-const live = agents => agents.map(([agent, paneId, status = 'idle', focused = false]) => ({
-  agent, paneId, agentStatus: status, focused, line: agent
-}));
 
 test('注册表 v2 行契约：5 本地席各带 kind/command/capability_flags/healthcheck/fallback_order', () => {
   const snap = registrySnapshot();
   assert.equal(snap.seats.length, 5);
   for (const s of snap.seats) {
-    assert.equal(s.kind, 'herdr-pane');
-    assert.match(s.command, /herdr agent prompt/);
+    assert.equal(s.kind, 'local-cli');
+    assert.match(s.command, /<prompt>/);
+    assert.equal(/herdr/i.test(s.command), false, 'command 模板不得再引用 herdr 席位');
     assert.ok(Array.isArray(s.capability_flags) && s.capability_flags.length);
-    assert.equal(s.healthcheck.kind, 'agent-list');
+    assert.equal(s.healthcheck.kind, 'local-cli');
     assert.ok(Array.isArray(s.fallback_order) && s.fallback_order.length);
   }
+  assert.deepEqual(snap.retired_kinds, ['herdr-pane']);
 });
 
 test('战略路由 13 行：本地 5 行启用、外部 8 行占位禁用', () => {
@@ -29,34 +29,44 @@ test('战略路由 13 行：本地 5 行启用、外部 8 行占位禁用', () =
   assert.equal(matchStrategy('随便聊聊').id, 'local-default');
 });
 
-test('fallback：首座缺席 → 次座命中一次（skipped 留证）', () => {
-  const r = resolveSeat('opencode', { live: live([['kilo', 'w1:pBV']]), intent: 'code' });
+test('fallback：首座不在可用集合 → 次座命中一次（skipped 留证）', () => {
+  const r = resolveSeat('opencode', { available: ['kilo'], intent: 'code' });
   assert.equal(r.seat, 'kilo');
-  assert.equal(r.paneId, 'w1:pBV');
   assert.equal(r.fallback, true);
   assert.equal(r.fallbackFrom, 'opencode');
-  assert.deepEqual(r.skipped, [{ seat: 'opencode', reason: 'no-pane' }]);
+  assert.deepEqual(r.skipped, [{ seat: 'opencode', reason: 'not-available' }]);
 });
 
-test('忙席跳过：working 的 pane 不接单，健康度返回 busy-or-focused', () => {
-  assert.equal(healthcheckSeat('opencode', { live: live([['opencode', 'w1:pBN', 'working']]) }).ok, false);
-  const r = resolveSeat('opencode', { live: live([['opencode', 'w1:pBN', 'working'], ['kilo', 'w1:pBV']]) });
-  assert.equal(r.seat, 'kilo');
-  assert.equal(r.fallback, true);
+test('未探测不虚构健康度：available 缺省 → 一律可用（reason=unprobed）', () => {
+  assert.equal(healthcheckSeat('opencode').ok, true);
+  assert.equal(healthcheckSeat('opencode').reason, 'unprobed');
+  assert.equal(resolveSeat('opencode').seat, 'opencode');
+  assert.equal(resolveSeat('opencode').fallback, false);
 });
 
-test('pane 漂移：解析器不缓存 pane_id，每轮从 live 现查命中新席位', () => {
-  const before = resolveSeat('kilo', { live: live([['kilo', 'w1:pBV']]) });
-  const after = resolveSeat('kilo', { live: live([['kilo', 'w1:pZZ']]) });
-  assert.equal(before.paneId, 'w1:pBV');
-  assert.equal(after.paneId, 'w1:pZZ');
-  assert.equal(after.fallback, false);
+test('可用性注入：每次解析都用本次注入的集合，不缓存（无 pane 快照可漂移）', () => {
+  const before = resolveSeat('kilo', { available: ['kilo'] });
+  const after = resolveSeat('kilo', { available: [] });
+  assert.equal(before.seat, 'kilo');
+  assert.equal(after.seat, null);
+  assert.equal(after.error, 'no-healthy-seat');
+  // 探针不落盘、不 inflight：两次解析互不影响
+  assert.equal(resolveSeat('kilo', { available: ['kilo'] }).seat, 'kilo');
 });
 
 test('全席不可用：显式 error，不虚构命中', () => {
-  const r = resolveSeat('opencode', { live: [] });
+  const r = resolveSeat('opencode', { available: [] });
   assert.equal(r.seat, null);
   assert.equal(r.error, 'no-healthy-seat');
   assert.ok(r.skipped.length >= 2);
-  assert.equal(REGISTRY_V2.version, 2);
+  // 未知席位：显式 unknown-seat，不被当成可用
+  assert.equal(healthcheckSeat('ghost-seat').ok, false);
+  assert.equal(healthcheckSeat('ghost-seat').reason, 'unknown-seat');
+});
+
+test('退役：注册表模块不再 import lib/herdr.mjs（零 Hermes 静态断言）', () => {
+  const src = fs.readFileSync(new URL('../core/provider-registry-v2.mjs', import.meta.url), 'utf8');
+  assert.equal(/from\s+'\.\.\/lib\/herdr\.mjs'/.test(src), false, '不得 import herdr 适配器');
+  assert.equal(/parseAgentList/.test(src), false, '不得再解析 herdr agent list');
+  assert.equal(Object.values(REGISTRY_V2.seats).some(s => s.kind === 'herdr-pane'), false);
 });

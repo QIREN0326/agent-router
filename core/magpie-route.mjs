@@ -189,8 +189,23 @@ export function parseAgentListJson(stdout) {
   }
 }
 
-/** 现查 live 席位（pane_id 每次动态解析，代码内不得出现具体 pane 字面量） */
-export async function listHerdrAgents({ exec = execFileAsync, herdr = 'herdr', cwd = process.cwd() } = {}) {
+/**
+ * herdr 席位已退役（M1「零 Hermes」解线）：生产路径不再回调外部 herdr 进程。
+ * 只有显式开关 ROUTER_HERDR_LEGACY=1 才保留旧的现查行为（仅限一次性排障/历史证据复跑）。
+ */
+export const HERDR_RETIRED = 'herdr-retired';
+
+export function herdrLegacyEnabled(env = process.env) {
+  return String(env.ROUTER_HERDR_LEGACY ?? '') === '1';
+}
+
+/** 现查 live 席位（pane_id 每次动态解析，代码内不得出现具体 pane 字面量）。
+ *  默认实参的 exec = 真实外部进程：退役后必须先过 legacy 开关，否则拒绝（不静默回落）。 */
+export async function listHerdrAgents({ exec = execFileAsync, herdr = 'herdr', cwd = process.cwd(), env = process.env } = {}) {
+  const usingDefaultExec = exec === execFileAsync;
+  if (usingDefaultExec && !herdrLegacyEnabled(env)) {
+    throw new Error(`${HERDR_RETIRED}: herdr 席位已退役，不再现查外部席位；如需一次性排障请显式设置 ROUTER_HERDR_LEGACY=1`);
+  }
   const { stdout } = await exec(herdr, ['agent', 'list'], { cwd, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
   return parseAgentListJson(stdout);
 }
@@ -222,6 +237,21 @@ export async function dispatchByRoute(intent, prompt, opts = {}) {
   const sess = session || 'default';
   const r = routeFn(intent, { session: sess, caller, dir, configPath });
   const order = r.member_order || [];
+  // 退役闸：没有注入 exec（= 会真起外部 herdr 进程）且未开 legacy 时，诚实拒绝并说明原因，
+  // 不写 affinity、不碰任何席位。排序结果照常回包，便于上游看见「排了但没派」。
+  if (exec === execFileAsync && !herdrLegacyEnabled()) {
+    return {
+      dispatched: false,
+      group: r.group,
+      order,
+      session: sess,
+      mode,
+      reason: HERDR_RETIRED,
+      note: 'herdr 席位已退役（零 Hermes）：写路径不再回落到外部席位；如需一次性排障请显式设置 ROUTER_HERDR_LEGACY=1',
+      prompt_sent: false,
+      affinity_hit: !!r.affinity
+    };
+  }
   const agents = await listFn({ exec, herdr, cwd });
   const chosen = pickSeat(order, agents, { excludeAgents });
   if (!chosen) {
