@@ -35,8 +35,30 @@
 # a gitignored build artifact, NOT committed) with env ROUTER_EXE_HEAD as the
 # only override. Precedence: ROUTER_EXE_HEAD > ROUTER_VERSION_FILE (or
 # <repo>/VERSION) > git rev-parse > unknown. Every CHECK log line carries
-# head=<value> from that source, matching the router /health `head` field
-# and `version` output.
+# head=<value> from that source.
+#
+# head caveat (M7, 2026-11-29; comment only, zero logic change): that head= is
+# the WATCHDOG'S OWN resolution at probe time. It is NOT the head of the
+# running router process. The process freezes its own head at start-up (the
+# VBS launcher injects ROUTER_EXE_HEAD), so once VERSION / git HEAD moves the
+# two drift apart. Measured 2026-11-29 12:22:51: this log line said
+# head=40e9f9e while the live process (pid 96900) still reported
+# /health head=35581e8 - the line proves the drift by itself.
+# ACCEPTANCE MUST READ /health.head (reported by the running process).
+# The head= column below is diagnostic only; never use it as a cutover,
+# release or acceptance judge. Same rule for the /health `head` of any
+# OTHER process: only the live instance's own /health counts.
+#
+# Launch convention (M7, 2026-11-29; comment only, zero logic change): this
+# script starts the router with Start-Process (see the START branch below)
+# and that is the ONLY sanctioned way to launch prod from a Git Bash (MSYS)
+# shell. NEVER use `cmd //c start "" wscript.exe <file.vbs>`: MSYS mangles the
+# argument and `start` then spins SILENTLY - no error, no new process, no new
+# log line (measured 2026-11-29 12:25:13). Use instead:
+#   powershell -NoProfile -Command "Start-Process wscript.exe -ArgumentList '<file.vbs>' -WindowStyle Hidden"
+# (measured 2026-11-29 12:26:40: started, RTO 1150ms). A command that
+# returned 0 is NOT proof of launch - always confirm /health 200 with a NEW
+# pid plus a fresh CHECK line in this log.
 #
 # Examples:
 #   .\router-prod-watchdog.ps1
@@ -294,6 +316,9 @@ if (-not $cool) {
   exit 0
 }
 try {
+  # Start-Process is the sanctioned launcher (see the launch convention note in
+  # the header): never `cmd //c start` from Git Bash (MSYS) - it spins silently.
+  # Comment only - M7 - zero logic change.
   $proc = Start-Process -FilePath $Exe -ArgumentList 'serve' -WorkingDirectory $ExeDir -WindowStyle Hidden -PassThru -ErrorAction Stop
   $st.misses = 0
   $st.lastStart = (Get-Date -Format 'o')

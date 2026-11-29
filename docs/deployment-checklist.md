@@ -99,11 +99,17 @@ final        {"runId":"r5-drill","limit":8,"spent":7,"state":"RUNNING"}
 | 步 | 动作 | 判据 |
 |---|---|---|
 | 1 | `powershell -NoProfile -File scripts/New-RouterProdSymlink.ps1 -Target router-m4.exe`（stable 链指向新 exe） | `router-prod.exe` sha16 == `router-m4.exe` sha16 |
-| 2 | 停旧实例 → 起新实例，**启动口径注入** `ROUTER_EXE_HEAD=<切流时 git short HEAD>`（watchdog/计划任务 env），或在该窗口按流程写 `VERSION` | `GET /health` → `head == git HEAD`（G2 转绿） |
+| 2 | 停旧实例 → 起新实例，**启动口径注入** `ROUTER_EXE_HEAD=<切流时 git short HEAD>`（watchdog/计划任务 env），或在该窗口按流程写 `VERSION`；**拉起命令走 §6 纪律 2 的 `Start-Process` 口径** | `GET /health` → `head == git HEAD`（G2 转绿）——`head` 只认 `/health`，不看 watchdog 日志（§6 纪律 3） |
 | 3 | 冒烟：`curl 127.0.0.1:3931/health` + 面板四页 + `node scripts/sea_build.mjs --verify-only dist/router-m4.exe` | 200 / `pg_target` 与线上一致 / 自检 PASS |
 | 4 | 回滚点：`-Target router-l20.exe`（回到当前 prod exe）、`ROUTER_SCHED=legacy`、`ROUTER_GOVERNANCE=off` | 三条均已演练（§4） |
 
 > 未做第 2 步而只换 exe 文件 = `head` 回落到 `VERSION`（13d8bce），G2 仍红。这是 M4 阶段刻意不动 `VERSION` 的直接后果，已登记。
+
+> **第 2 步「起新实例」的两条口径（M6 切流实证 · M7 固化为注释/文档，零逻辑改动）**：
+> - **拉起口径**：Git Bash(MSYS) 下**禁用** `cmd //c start "" wscript.exe <vbs>`——`start` 内置命令叠加 MSYS 参数改写 = **静默空转**：无报错、无新进程、watchdog 日志零新增，看着「跑了」其实没跑（实测 2026-11-29 12:25:13：exe 未启动、日志零新增，**非** TEMP 类故障）。统一用 `Start-Process`：`powershell -NoProfile -Command "Start-Process wscript.exe -ArgumentList '<vbs>' -WindowStyle Hidden"`（实测 2026-11-29 12:26:40 拉起成功，RTO **1150ms**）。
+> - **验收口径**：判据里的 `head` 一律以 `GET /health` 的 `head` 为准，**不看** watchdog 日志的 `head=` 列（watchdog 自解析 ≠ 运行进程 head，详见 §6 纪律 3）。
+>
+> 两条口径已同文固化在 VBS 头注释（`D:\HermesData\router-prod\routerprod_launch.vbs`）与 `scripts/router-prod-watchdog.ps1` 头注释——**只读注释，不改任何运行时分支**。
 
 ## 6. 启动面清单（M5 实测封版 · M6 回写，M5 §9.4 交办项）
 
@@ -112,10 +118,27 @@ prod 启动面共 **3 处**，缺任一 = 切流不生效或 `/health.head` 漂�
 | # | 面 | M5 前 | 现役值（实测） | 回退 |
 |---|---|---|---|---|
 | 1 | 稳定链 `D:\HermesData\agent-router-fork\dist\router-prod.exe` | HardLink → `router-l20.exe` | **HardLink → `router-m4.exe`**（同字节 `64f233683a72b67e`；本机无 symlink 权限，走既有硬链回退） | `New-RouterProdSymlink.ps1 -Target router-l20.exe`（秒级） |
-| 2 | VBS 启动器 `D:\HermesData\router-prod\routerprod_launch.vbs`（`RouterProd` / `RouterProdBoot` 两个登录任务都走它） | 硬编码 `router-l20.exe` | 走**稳定链** `router-prod.exe`；`ROUTER_EXE_HEAD` 由 `VERSION` **单源读取后注入**（不硬编码版本值）+ 注入 `ROUTER_VERSION_FILE`；原 TMP/TEMP 硬化保留 | 备份 `work/m5-2026-11-29/12-routerprod_launch.vbs.bak-pre-M5` |
+| 2 | VBS 启动器 `D:\HermesData\router-prod\routerprod_launch.vbs`（`RouterProd` / `RouterProdBoot` 两个登录任务都走它） | 硬编码 `router-l20.exe` | 走**稳定链** `router-prod.exe`；`ROUTER_EXE_HEAD` 由 `VERSION` **单源读取后注入**（不硬编码版本值）+ 注入 `ROUTER_VERSION_FILE`；原 TMP/TEMP 硬化保留；**M7 头注释已固化纪律 2 / 纪律 3（仅注释，零逻辑改动）** | 备份 `work/m5-2026-11-29/12-routerprod_launch.vbs.bak-pre-M5`；M7 注释改动前备份 `work/m7-2026-11-29/00-routerprod_launch.vbs.bak-pre-M7` |
 | 3 | watchdog exe 口径（`router-prod-watchdog.ps1` 的 `$DefaultExe`） | 默认 `router-l20.exe` | **不改仓库代码**：HKCU `ROUTER_EXE=<...>\dist\router-prod.exe` + `ROUTER_VERSION_FILE=<...>\VERSION`（机制声明 env > param > default；task 上下文实测生效） | `setx ROUTER_EXE ""` / `setx ROUTER_VERSION_FILE ""` |
 
-**纪律（M5 事故 1 的永久纠正）**：停 prod 一律 `cmd //c "taskkill /PID <pid>"`——Git Bash(MSYS) 会把 `/PID` 改写成路径，导致旧实例未停、双实例抢单端口。
+**纪律 1（M5 事故 1 的永久纠正）**：停 prod 一律 `cmd //c "taskkill /PID <pid>"`——Git Bash(MSYS) 会把 `/PID` 改写成路径，导致旧实例未停、双实例抢单端口。
+
+**纪律 2（M6 切流实证 · 拉起口径 · M7 固化为注释）**：Git Bash(MSYS) 下**禁用** `cmd //c start "" wscript.exe <vbs>`——`start` 内置命令叠加 MSYS 参数改写 = **静默空转**：无报错、无新进程、watchdog 日志零新增，看着「跑了」其实没跑。实证（2026-11-29 12:25:13 首拉）：exe 未启动、日志零新增，**非** TEMP 类故障；二次拉起（12:26:40）改用 `Start-Process` 成功，RTO **1150ms**。统一口径：
+
+```bash
+# ✅ 唯一允许的 Git Bash 拉起命令
+powershell -NoProfile -Command "Start-Process wscript.exe -ArgumentList 'D:\HermesData\router-prod\routerprod_launch.vbs' -WindowStyle Hidden"
+```
+
+> **判据：命令返回 0 ≠ 拉起成功。** 拉起成立必须同时见：① `GET /health` 200；② **pid 变化**（对比停前 pid）；③ watchdog 日志新增 `CHECK …` 行。三条缺任一 = 没起来（多半就是纪律 2 的空转）。
+>
+> 同文固化位置：VBS 头注释 + `scripts/router-prod-watchdog.ps1` 头注释（该脚本自身用 `Start-Process` 拉起，与本纪律同源）。
+
+**纪律 3（M6 切流实证 · head 验收口径 · M7 固化为注释）**：watchdog 日志行尾的 `head=<value>` 是 **watchdog 自己**按 `env ROUTER_EXE_HEAD` > `ROUTER_VERSION_FILE`/`VERSION` 文件 > `git rev-parse` 解析出来的**当前构建头**，**不等于**被它探测的那个**运行进程的 head**——运行进程的 head 在**启动时冻结**（VBS 注入 `ROUTER_EXE_HEAD` 时定格），此后 `VERSION`/git HEAD 前进都不回灌该进程，两者必然漂移。实证：2026-11-29 12:22:51 watchdog 行 `head=40e9f9e`，而在跑的 pid 96900 的 `/health.head` 仍是 `35581e8`（该行自证漂移）。
+
+> **验收只认 `GET /health` 的 `head` 字段**（运行进程自报）。watchdog 日志的 `head=` 列仅作「watchdog 自身解析口径」的诊断用，**不得**用作切流 / 发版 / 验收判据；同理，`/health` 也只认**在跑那一个实例**自报的 head。
+>
+> 同文固化位置：VBS 头注释 + `scripts/router-prod-watchdog.ps1` 头注释（该脚本头部原「CHECK 日志 head 与 /health 一致」的说法已就地更正为「watchdog 自解析 ≠ 运行进程 head」）。
 
 **顺序不可换**：运行中的镜像被 Windows 锁住 → **先停进程，再重指链接，最后拉起**。
 
