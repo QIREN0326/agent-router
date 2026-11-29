@@ -8,11 +8,11 @@
 | **G1** | 测试门 | `node --test`，`fail=0`；用例数变化落账 | 256 / 252 / **0** / 4 |
 | **G2** | 版本单源门 | `node scripts/sync-version.mjs --check` | **红（已知）**：`VERSION`=13d8bce 是 prod 运行时真相源，M1 不写；M5 窗口内随切流处理（见 `docs/version-ledger.md` §1） |
 | **G3** | 许可证门 | `node scripts/license-check.mjs` | 绿：NOTICE 15 点条目齐、派生件双向对齐、ruvocal=0、三仓干净 |
-| **G4** | acceptance-gate | `node scripts/acceptance-gate.mjs --report <测试报告> --baseline scripts/acceptance-baseline.json` | 绿：p2p 无回退（基线未重冻） |
+| **G4** | acceptance-gate | `node scripts/acceptance-gate.mjs --report <TAP 报告> --baseline scripts/acceptance-baseline.json` | M2 重冻绿：p2p=307 / f2p=1 / tests=320（**双签重冻** 2026-11-29：总控拍板 + Evaluator 复验，理由=M1 后新增 65 用例超出旧冻结面；此后每阶如需重冻同样走双签） |
 | **G5** | 仓库纪律门 | `git status --porcelain`；`git rev-list --left-right --count qr/main...HEAD` | 提交前工作区有改动（属预期）；提交后干净，与 qr 同步 |
 | **G6** | prod 只读观测门 | `GET 127.0.0.1:3931/health`；进程 93744；`logs/router-prod-watchdog.state.json` | 绿：200 / pid 93744 / misses=0（只读） |
 | **G7** | 契约快照门 | `node scripts/schema-snapshot.mjs --check` | 绿：10 工具 + 预留位（15 错误码 / 3 工具）diff=0 |
-| **G8** | 决策对拍门（M1 口径） | 五点专项用例：`core/test-verdict-merge.mjs` `core/test-plan-graph.mjs` `core/test-route-honesty.mjs` `core/test-verified-loop.mjs` | 绿：权限对拍无放宽（`assertNoRelaxation`）在图/路由/标签上同样成立 |
+| **G8** | 决策对拍门 | M1 四件（权限/图/路由/标签）+ M2 起加：`core/test-admission.mjs`（15 码表驱动）`core/test-claims9.mjs`（状态机）`core/test-alma-store.mjs`（状态对拍 diff=0）`core/test-session-tools.mjs` `core/test-mcp-direct.mjs` | M1 绿；M2 口径扩为 9 文件（见 scripts/gates.mjs G8） |
 
 ## 门 × 阶（M1 行）
 
@@ -26,6 +26,19 @@
 | G6 | ● | 绿（只读） |
 | G7 | ● | 绿 |
 | G8 | ●（权限） | 绿 |
+
+## 门 × 阶（M2 行）
+
+| 门 | M2 要求 | 状态 |
+|---|---|---|
+| G1 | ● | 绿（320/316/0/4，新增 21 用例随 M2 件入账） |
+| G2 | ● | 红 + 已登记原因（同 M1；M5 切流窗口结） |
+| G3 | ● | 绿（NOTICE 16 条目；P1/R4/C4 条目补齐） |
+| G4 | ● | 绿（双签重冻，见上） |
+| G5 | ● | 绿（提交后复核） |
+| G6 | ● | 绿（只读） |
+| G7 | ● | 绿（tools.mjs 未动，预留位不变） |
+| G8 | ●（准入） | 绿（9 文件专项，含 15 码表驱动与对拍 diff=0） |
 
 ## 为什么 G2 在 M1 记「红 + 原因」而不是硬改绿
 

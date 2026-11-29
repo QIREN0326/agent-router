@@ -39,6 +39,12 @@ export const RULE_FILES = Object.freeze([
   'docs/license-headers.md'
 ]);
 
+/** 机械清单文件：内容是测试名等机器回显（G4 基线冻结清单），不是集成产物引用；
+ *  但「测试名恰好含 ruvocal 字样」仍会被扫描命中，故按机械件豁免（M6 终检同口径）。 */
+export const MECHANICAL_FILES = Object.freeze([
+  'scripts/acceptance-baseline.json'
+]);
+
 function walk(dir, out = []) {
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -101,7 +107,7 @@ export function checkRuvocal(files = null) {
   const hits = [];
   const statements = [];
   for (const file of list) {
-    if (RULE_FILES.includes(rel(file))) continue; // 规则陈述文件不算引用
+    if (RULE_FILES.includes(rel(file)) || MECHANICAL_FILES.includes(rel(file))) continue; // 规则陈述/机械清单文件不算引用
     let text = '';
     try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
     if (!/ruvocal/i.test(text)) continue;

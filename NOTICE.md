@@ -22,11 +22,11 @@
 - [CrewVela] crewvela @ 51525c6 | plan_validation.rs:23-120 + 派单任务书构造处 | MIT | 重写 | M1 | `core/dispatch-contract.mjs`, `core/test-dispatch-contract.mjs`, `alma/skills/dispatch-contract/**` — C5 派单 prompt 契约模板
 - [CrewVela] crewvela @ 51525c6 | store.rs:1036-2108 / executor.rs:2207 | MIT | 重写 | M3 | 待落地（C1 唤醒队列＋租约心跳＋过期回收） |
 - [CrewVela] crewvela @ 51525c6 | verification_command 相关实现文件（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（C3 宿主验收闸） |
-- [CrewVela] crewvela @ 51525c6 | 会话 MCP 三工具实现文件（M2 实作时补行段） | MIT | 重写 | M2 | 待落地（C4 单例 stdio 会话＋三级回执）；占位已冻结于 `core/tool-contract.mjs` |
+- [CrewVela] crewvela @ 51525c6 | src-tauri/src/session_mcp.rs:21-180（run_stdio/serve_tools + message_receipts 回执分级 + 幂等投递） | MIT | 重写 | M2 | `core/session-tools.mjs`, `core/test-session-tools.mjs`, `core/test-mcp-direct.mjs`, `lib/board-server.mjs`（直连形态） — C4 单例 stdio 会话＋三级回执
 
 ### Paperclip（MIT，重写）
 
-- [Paperclip] paperclip @ 629281b1 | server/src/modules/execution-admission/**（facts→decision + typed error codes） | MIT | 重写 | M2 | 待落地（P1 双锁 checkout＋纯函数准入；15 错误码占位见 `core/tool-contract.mjs`） |
+- [Paperclip] paperclip @ 629281b1 | server/src/modules/execution-admission/**（facts→decision + typed error codes + lockAdmissionProjects 双锁） | MIT | 重写 | M2 | `core/admission.mjs`, `core/test-admission.mjs`, `alma/skills/admission-policy/SKILL.md` — P1 双锁 checkout＋纯函数准入（15 错误码冻结于 `core/tool-contract.mjs`） |
 - [Paperclip] paperclip @ 629281b1 | 唤醒三态与四层公平派发实现（M3 实作时补行段） | MIT | 重写 | M3 | 待落地（P2） |
 - [Paperclip] paperclip @ 629281b1 | 结算账本与 5 步序实现（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（P3，切流前置不可裁） |
 - [Paperclip] paperclip @ 629281b1 | hard stop / reservation 实现（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（P4，切流前置不可裁） |
@@ -37,7 +37,7 @@
 - [Ruflo] ruflo @ 2d4180f | plugins/ruflo-mods/hooks/loop/verifier.ts + loop/taint.ts | MIT | 重写 | M1 | `core/verified-loop.mjs`, `core/test-verified-loop.mjs`, `alma/skills/verified-loop/SKILL.md` — R1 verified 回路
 - [Ruflo] ruflo @ 2d4180f | plugins/ruflo-mods/hooks/guard/verdict.ts:1-48 | MIT | 重写 | M1 | `core/verdict-merge.mjs`, `core/test-verdict-merge.mjs`, `alma/skills/permission-verdict/SKILL.md` — R2 判决单调合并
 - [Ruflo] ruflo @ 2d4180f | v3/@claude-flow/cli/src/mcp-tools/hooks-tools.ts:915-960 + plugins/ruflo-mods/hooks/route/route-task.ts | MIT | 重写；**分词表=自建** | M1 | `core/route-honesty.mjs`, `core/test-route-honesty.mjs`, `alma/skills/route-honesty/SKILL.md` — R3 路由诚实层
-- [Ruflo] ruflo @ 2d4180f | claims 状态机实现（M2 实作时补行段） | MIT | 重写 | M2 | 待落地（R4） |
+- [Ruflo] ruflo @ 2d4180f | v3/@claude-flow/claims/src/domain/types.ts + rules.ts:225-285/463-474（ClaimStatus 9 态 / steal 前置三查 / >75% 不可移动 / ADR-101 HLC） | MIT | 重写 | M2 | `core/claims9.mjs`, `core/test-claims9.mjs` — R4 Claims 9 态主干（contest/HLC 字段预留，逻辑 M3+ 补） |
 - [Ruflo] ruflo @ 2d4180f | budget.json / ladderWindow 实现（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（R5，可裁） |
 
 ## excluded
@@ -46,4 +46,4 @@
 
 ## Alma 自有件（无上游派生）
 
-- `core/state-store.mjs`（影子双写骨架 / StateStore 接缝）、`core/tool-contract.mjs`（契约预留位）、`scripts/schema-snapshot.mjs`（G7 快照门）、`scripts/license-check.mjs`（G3 门）、`docs/**`（本仓文档）、`alma/**`（Alma 侧资产镜像）。
+- `core/state-store.mjs`（影子双写骨架 / StateStore 接缝）、`core/alma-store.mjs`（Alma 原生状态源 + 双写对拍底座）、`core/tool-contract.mjs`（契约预留位）、`scripts/schema-snapshot.mjs`（G7 快照门）、`scripts/license-check.mjs`（G3 门）、`scripts/state-compare.mjs`（影子读对拍）、`docs/**`（本仓文档）、`alma/**`（Alma 侧资产镜像）。

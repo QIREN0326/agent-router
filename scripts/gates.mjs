@@ -31,15 +31,16 @@ const run = (cmd, args, opts = {}) => {
 const gates = [];
 const record = gate => gates.push(gate);
 
-// G1 测试门（附带产出 G4 需要的报告文件）
+// G1 测试门（附带产出 G4 需要的报告文件；TAP 报告供 acceptance-gate 解析）
 let reportFile = opt('--report', null);
 if (!has('--skip-g1')) {
-  const res = run(process.execPath, ['--test'], { timeout: 900000 });
+  const res = run(process.execPath, ['--test', '--test-reporter=tap'], { timeout: 900000 });
   reportFile = reportFile || path.join(os.tmpdir(), `router-test-report-${Date.now()}.txt`);
   fs.writeFileSync(reportFile, `${res.stdout}${res.stderr}`, 'utf8');
   const summary = (text => {
-    const m = text.match(/ℹ tests (\d+)[\s\S]*?ℹ pass (\d+)[\s\S]*?ℹ fail (\d+)[\s\S]*?ℹ skipped (\d+)/);
-    return m ? { tests: +m[1], pass: +m[2], fail: +m[3], skipped: +m[4] } : null;
+    const grab = key => Number((text.match(new RegExp(`^# ${key} (\\d+)$`, 'm')) || [])[1] ?? NaN);
+    const tests = grab('tests'), pass = grab('pass'), fail = grab('fail'), skipped = grab('skipped');
+    return Number.isFinite(tests) ? { tests, pass, fail, skipped } : null;
   })(`${res.stdout}${res.stderr}`);
   record({
     gate: 'G1', name: '测试门', ok: res.code === 0 && !!summary && summary.fail === 0,
@@ -119,13 +120,15 @@ if (reportFile && fs.existsSync(reportFile)) {
   });
 }
 
-// G8 决策对拍门（M1 口径 = 权限不放宽 + 图不变量 + 路由诚实；由 G1 的专项用例承载）
+// G8 决策对拍门（M2 口径 = M1 四件 + 准入 15 码表驱动 + claims 状态机 + 状态对拍 + MCP 直连 e2e）
 {
-  const res = run(process.execPath, ['--test', 'core/test-verdict-merge.mjs', 'core/test-plan-graph.mjs', 'core/test-route-honesty.mjs', 'core/test-verified-loop.mjs']);
+  const res = run(process.execPath, ['--test',
+    'core/test-verdict-merge.mjs', 'core/test-plan-graph.mjs', 'core/test-route-honesty.mjs', 'core/test-verified-loop.mjs',
+    'core/test-admission.mjs', 'core/test-claims9.mjs', 'core/test-alma-store.mjs', 'core/test-session-tools.mjs', 'core/test-mcp-direct.mjs']);
   record({
-    gate: 'G8', name: '决策对拍门（M1：权限/图/路由/标签）', ok: res.code === 0,
-    detail: res.code === 0 ? '五点判定用例全绿（含权限对拍无放宽 assertNoRelaxation）' : '专项用例红，禁止进阶',
-    evidence: 'node --test core/test-verdict-merge.mjs core/test-plan-graph.mjs core/test-route-honesty.mjs core/test-verified-loop.mjs'
+    gate: 'G8', name: '决策对拍门（M2：权限/图/路由/标签/准入/claims/状态对拍）', ok: res.code === 0,
+    detail: res.code === 0 ? 'M1 四件 + M2 准入/claims/对拍/会话专项用例全绿' : '专项用例红，禁止进阶',
+    evidence: 'node --test core/test-verdict-merge.mjs … core/test-mcp-direct.mjs（9 文件）'
   });
 }
 

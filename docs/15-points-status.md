@@ -10,15 +10,15 @@
 | R1 | Ruflo | skill + tool | M1 | ✅ 已落地（只立门，不回灌） | `core/verified-loop.mjs`, `alma/skills/verified-loop/SKILL.md` | `core/test-verified-loop.mjs`（5 例：3 标签 + taint 信号 + 门禁 fail-closed） | G1/G8 |
 | R3 | Ruflo | skill + tool | M1 | ✅ 已落地（分词表自建） | `core/route-honesty.mjs`, `alma/skills/route-honesty/SKILL.md` | `core/test-route-honesty.mjs`（4 例：matched 两态 + 三原因 + 中文命中/miss + 诚实自检） | G1/G8 |
 | C5 | CrewVela | skill（+ 静态检查 tool） | M1 | ✅ 已落地 | `core/dispatch-contract.mjs`, `alma/skills/dispatch-contract/**` | `core/test-dispatch-contract.mjs`（4 例：渲染/缺槽拒发/三类缺陷/模板漂移） | G1/G8 |
-| P1 | Paperclip | tool + skill | M2 | ⬜ 待落地（15 错误码已预留） | 占位：`core/tool-contract.mjs` | — | — |
+| P1 | Paperclip | tool + skill | M2 | ✅ 已落地 | `core/admission.mjs`, `alma/skills/admission-policy/SKILL.md` | `core/test-admission.mjs`（15 码表驱动全覆盖 + 判定顺序 + legacy 旁路 + 双锁竞争/幂等/过期回收） | G1/G8 |
 | P2 | Paperclip | skill + tool | M3 | ⬜ 待落地 | — | — | — |
 | P3 | Paperclip | 执行器 + tool | M4（不可裁） | ⬜ 待落地 | — | — | — |
 | P4 | Paperclip | 执行器 + tool | M4（不可裁） | ⬜ 待落地 | — | — | — |
 | P5 | Paperclip | tool | M4（可裁） | ⬜ 待落地 | — | — | — |
 | C1 | CrewVela | 执行器 + skill | M3 | ⬜ 待落地 | — | — | — |
 | C3 | CrewVela | 执行器 + skill | M4（可裁） | ⬜ 待落地（哈希槽已预留） | C5 模板 `previous_delivery_hash` | — | — |
-| C4 | CrewVela | MCP + 执行器 | M2 | ⬜ 待落地（三工具占位已冻结） | `core/tool-contract.mjs` | — | — |
-| R4 | Ruflo | tool | M2 | ⬜ 待落地 | — | — | — |
+| C4 | CrewVela | MCP + 执行器 | M2 | ✅ 已落地 | `core/session-tools.mjs`, `lib/board-server.mjs`（直连形态） | `core/test-session-tools.mjs`（三级回执/单例/幂等）+ `core/test-mcp-direct.mjs`（stdio e2e 双进程全链） | G1/G8 |
+| R4 | Ruflo | tool | M2 | ✅ 已落地（contest/HLC 逻辑 M3+ 补，字段已预留） | `core/claims9.mjs` | `core/test-claims9.mjs`（9 态转移图 + 非法拒绝 + 宽限 10min 两例 + 75% 保护 + contest 阻断 + HLC 单调） | G1/G8 |
 | R5 | Ruflo | tool + skill + 执行器 | M4（可裁） | ⬜ 待落地 | — | — | — |
 
 ## M1 附带的基建（不属 15 点，但 M1 范围）
