@@ -120,15 +120,17 @@ if (reportFile && fs.existsSync(reportFile)) {
   });
 }
 
-// G8 决策对拍门（M2 口径 = M1 四件 + 准入 15 码表驱动 + claims 状态机 + 状态对拍 + MCP 直连 e2e）
+// G8 决策对拍门（M3 口径 = M1 四件 + M2 五件 + M3 就绪/唤醒/租约 + 调度决策对拍脚本）
 {
   const res = run(process.execPath, ['--test',
     'core/test-verdict-merge.mjs', 'core/test-plan-graph.mjs', 'core/test-route-honesty.mjs', 'core/test-verified-loop.mjs',
-    'core/test-admission.mjs', 'core/test-claims9.mjs', 'core/test-alma-store.mjs', 'core/test-session-tools.mjs', 'core/test-mcp-direct.mjs']);
+    'core/test-admission.mjs', 'core/test-claims9.mjs', 'core/test-alma-store.mjs', 'core/test-session-tools.mjs', 'core/test-mcp-direct.mjs',
+    'core/test-readiness.mjs', 'core/test-wakeup.mjs', 'core/test-lease.mjs']);
+  const cmp = run(process.execPath, ['scripts/sched-compare.mjs']);
   record({
-    gate: 'G8', name: '决策对拍门（M2：权限/图/路由/标签/准入/claims/状态对拍）', ok: res.code === 0,
-    detail: res.code === 0 ? 'M1 四件 + M2 准入/claims/对拍/会话专项用例全绿' : '专项用例红，禁止进阶',
-    evidence: 'node --test core/test-verdict-merge.mjs … core/test-mcp-direct.mjs（9 文件）'
+    gate: 'G8', name: '决策对拍门（M3：权限/图/路由/标签/准入/claims/状态/调度/唤醒/租约）', ok: res.code === 0 && cmp.code === 0,
+    detail: res.code === 0 && cmp.code === 0 ? '12 文件专项用例全绿 + sched-compare 对拍差异=0' : '专项用例或对拍红，禁止进阶',
+    evidence: 'node --test（G8 12 文件）+ node scripts/sched-compare.mjs'
   });
 }
 

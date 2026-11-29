@@ -20,14 +20,14 @@
 
 - [CrewVela] crewvela @ 51525c6 | src-tauri/src/multi_agent/plan_validation.rs:23-120 | MIT | 重写 | M1 | `core/plan-graph.mjs`, `core/test-plan-graph.mjs`, `alma/skills/plan-graph-invariants/SKILL.md` — C2 计划图不变量
 - [CrewVela] crewvela @ 51525c6 | plan_validation.rs:23-120 + 派单任务书构造处 | MIT | 重写 | M1 | `core/dispatch-contract.mjs`, `core/test-dispatch-contract.mjs`, `alma/skills/dispatch-contract/**` — C5 派单 prompt 契约模板
-- [CrewVela] crewvela @ 51525c6 | store.rs:1036-2108 / executor.rs:2207 | MIT | 重写 | M3 | 待落地（C1 唤醒队列＋租约心跳＋过期回收） |
+- [CrewVela] crewvela @ 51525c6 | store.rs:1036-2108 / executor.rs:2207 | MIT | 重写 | M3 | `core/lease.mjs`, `core/test-lease.mjs` — C1 租约心跳＋过期回收＋幂等占位＋stop_unverified 禁重试
 - [CrewVela] crewvela @ 51525c6 | verification_command 相关实现文件（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（C3 宿主验收闸） |
 - [CrewVela] crewvela @ 51525c6 | src-tauri/src/session_mcp.rs:21-180（run_stdio/serve_tools + message_receipts 回执分级 + 幂等投递） | MIT | 重写 | M2 | `core/session-tools.mjs`, `core/test-session-tools.mjs`, `core/test-mcp-direct.mjs`, `lib/board-server.mjs`（直连形态） — C4 单例 stdio 会话＋三级回执
 
 ### Paperclip（MIT，重写）
 
 - [Paperclip] paperclip @ 629281b1 | server/src/modules/execution-admission/**（facts→decision + typed error codes + lockAdmissionProjects 双锁） | MIT | 重写 | M2 | `core/admission.mjs`, `core/test-admission.mjs`, `alma/skills/admission-policy/SKILL.md` — P1 双锁 checkout＋纯函数准入（15 错误码冻结于 `core/tool-contract.mjs`） |
-- [Paperclip] paperclip @ 629281b1 | 唤醒三态与四层公平派发实现（M3 实作时补行段） | MIT | 重写 | M3 | 待落地（P2） |
+- [Paperclip] paperclip @ 629281b1 | server/src/modules/wake-queue/domain/policy.ts（decideWakeAdmission 三态）+ application/use-cases.ts:131 起 runReleaseDrain（per-issue 队列 / requestedAt / 至多一条晋升） | MIT | 重写 | M3 | `core/wakeup.mjs`, `core/test-wakeup.mjs` — P2 唤醒三态＋延迟队列＋四层公平（四层序=自建，对拍白名单口径） |
 - [Paperclip] paperclip @ 629281b1 | 结算账本与 5 步序实现（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（P3，切流前置不可裁） |
 - [Paperclip] paperclip @ 629281b1 | hard stop / reservation 实现（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（P4，切流前置不可裁） |
 - [Paperclip] paperclip @ 629281b1 | liveness / 看门狗实现（M4 实作时补行段） | MIT | 重写 | M4 | 待落地（P5，可裁） |

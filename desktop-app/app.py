@@ -217,6 +217,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    # 版本单源（轨 C 纪律）：head 口径与 router exe /health.head 一致——env ROUTER_EXE_HEAD 优先，
+    # 否则读仓库根 VERSION 文件；都取不到则如实记 unknown（不硬编码、不另立版本源）。
+    head = os.environ.get("ROUTER_EXE_HEAD", "").strip()
+    if not head:
+        repo_for_head = find_repo(args.repo)
+        try:
+            head = (repo_for_head / "VERSION").read_text(encoding="utf-8").strip() if repo_for_head else ""
+        except OSError:
+            head = ""
+    log(f"head={head or 'unknown'}（来源：{'env:ROUTER_EXE_HEAD' if os.environ.get('ROUTER_EXE_HEAD', '').strip() else 'file:VERSION'}）")
     url, serve_process, source = resolve_target(args)
     log(f"大盘地址 {url}（来源：{source}）")
     try:
