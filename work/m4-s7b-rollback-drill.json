@@ -1,0 +1,91 @@
+{
+  "schema": "s7b-rollback-drill/v1",
+  "at": "2026-11-29T03:08:11.762Z",
+  "prodTouched": false,
+  "note": "prod 只读：本演练不动 dist 既有 exe / 不连 PG / 不碰 3931 与 pid93744；链接回切仅在 os.tmpdir 沙箱内演练",
+  "paths": {
+    "exe_switch_back": {
+      "ok": true,
+      "distShas": {
+        "legacy": "64676a990c8eb8a3",
+        "current": "b193c5796ca22eec",
+        "stable": "b193c5796ca22eec",
+        "fresh": "64f233683a72b67e"
+      },
+      "rollbackTargetIntact": true,
+      "stableLinkSameAsCurrent": true,
+      "dryRun": {
+        "sandbox": "os.tmpdir（已清理）",
+        "steps": [
+          {
+            "step": "link->current",
+            "tier": "symlink",
+            "resolved": "D:/HermesData/agent-router-fork/dist/router-l20.exe"
+          },
+          {
+            "step": "retarget->legacy",
+            "tier": "symlink",
+            "resolved": "D:/HermesData/agent-router-fork/dist/router.exe",
+            "matchesLegacy": true
+          }
+        ],
+        "verdict": "PASS"
+      },
+      "rollbackCommands": [
+        "node scripts/New-RouterProdSymlink.ps1 -Target router-l20.exe   # stable link 回切当前 prod exe",
+        "node scripts/New-RouterProdSymlink.ps1 -Target router.exe       # 再退一档：legacy 旧 exe"
+      ]
+    },
+    "sched_dual_track": {
+      "ok": true,
+      "alma": {
+        "env": "alma",
+        "mode": "alma",
+        "cls": "AlmaScheduler",
+        "hint": "派发=alma（原生执行器 + scheduling skill；ROUTER_SCHED=legacy 一键回旧）"
+      },
+      "legacy": {
+        "env": "legacy",
+        "mode": "legacy",
+        "cls": "Scheduler",
+        "hint": "派发=legacy（旧 Scheduler，ROUTER_SCHED=alma 可切回原生）"
+      },
+      "rollbackCommands": [
+        "ROUTER_SCHED=legacy node router.mjs …   # 一键回旧 Scheduler",
+        "ROUTER_SCHED=alma node router.mjs …   # 切回原生派发"
+      ]
+    },
+    "governance_dual_track": {
+      "ok": true,
+      "off": {
+        "governance": "off",
+        "mode": "monitor",
+        "mounted": false
+      },
+      "monitor": {
+        "governance": null,
+        "mode": "monitor",
+        "mounted": true,
+        "allow": true,
+        "decision": "monitor:pass",
+        "runState": "RUNNING",
+        "spent": 5
+      },
+      "enforce": {
+        "governance": null,
+        "mode": "enforce",
+        "mounted": true,
+        "allow": false,
+        "decision": "interrupted",
+        "runState": "HALTED",
+        "spent": 0
+      },
+      "rollbackCommands": [
+        "ROUTER_GOVERNANCE=off node router.mjs …              # 完全不挂 P3/P4（legacy 行为）",
+        "ROUTER_GOVERNANCE_MODE=monitor node router.mjs …     # 只记不拦（默认档）",
+        "ROUTER_GOVERNANCE_MODE=enforce node router.mjs …     # 预算耗尽硬停（现档）"
+      ]
+    }
+  },
+  "verdict": "PASS"
+}

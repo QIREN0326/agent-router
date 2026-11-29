@@ -1,0 +1,149 @@
+{
+  "schema": "sea-build-evidence/v1",
+  "at": "2026-11-29T03:11:23.084Z",
+  "head": "ee270ac",
+  "node": "v24.22.3",
+  "exe": {
+    "path": "dist/router-m4.exe",
+    "sha16": "64f233683a72b67e",
+    "sha256": "64f233683a72b67e987c0f1d30a325a12be1ce3c9188b756ce5d46ffe14f6e36",
+    "size": 94138368,
+    "built_at": "2026-11-29T03:11:23.271Z"
+  },
+  "blob": {
+    "path": "bin/router-sea.blob",
+    "sha16": "71d495b76de4e165",
+    "size": 266837
+  },
+  "versionFile": {
+    "path": "VERSION",
+    "value": "13d8bce",
+    "touched": false
+  },
+  "version": {
+    "exit": 0,
+    "aligned": true,
+    "forkHead": "ee270ac",
+    "headSource": "env:ROUTER_EXE_HEAD",
+    "gitHead": "ee270ac"
+  },
+  "serve": {
+    "port": 50161,
+    "pid": 43296,
+    "healthStatus": 200,
+    "head": "ee270ac",
+    "headSource": "env:ROUTER_EXE_HEAD",
+    "backend": "zero-stub",
+    "rootStatus": 200,
+    "zeroStub": true
+  },
+  "existingExesUntouched": true,
+  "beforeExes": {
+    "router-l14.exe": {
+      "sha16": "8218deb9ba8cf396",
+      "size": 87288832
+    },
+    "router-l15.exe": {
+      "sha16": "032a02384e60eada",
+      "size": 87292416
+    },
+    "router-l16.exe": {
+      "sha16": "0697c5ea50b2446a",
+      "size": 87294976
+    },
+    "router-l17.exe": {
+      "sha16": "e3f200564e58baf2",
+      "size": 87298560
+    },
+    "router-l18.exe": {
+      "sha16": "9be9c989d6ea4834",
+      "size": 87313408
+    },
+    "router-l19.exe": {
+      "sha16": "b193c5796ca22eec",
+      "size": 87389184
+    },
+    "router-l20.exe": {
+      "sha16": "b193c5796ca22eec",
+      "size": 87389184
+    },
+    "router-l4.exe": {
+      "sha16": "a3deec303bae26fa",
+      "size": 87232000
+    },
+    "router-m4.exe": {
+      "sha16": "64f233683a72b67e",
+      "size": 94138368
+    },
+    "router-prod.exe": {
+      "sha16": "b193c5796ca22eec",
+      "size": 87389184
+    },
+    "router-r5.exe": {
+      "sha16": "34e6710900dde55d",
+      "size": 87197696
+    },
+    "router.exe": {
+      "sha16": "64676a990c8eb8a3",
+      "size": 87176192
+    }
+  },
+  "afterExes": {
+    "router-l14.exe": {
+      "sha16": "8218deb9ba8cf396",
+      "size": 87288832
+    },
+    "router-l15.exe": {
+      "sha16": "032a02384e60eada",
+      "size": 87292416
+    },
+    "router-l16.exe": {
+      "sha16": "0697c5ea50b2446a",
+      "size": 87294976
+    },
+    "router-l17.exe": {
+      "sha16": "e3f200564e58baf2",
+      "size": 87298560
+    },
+    "router-l18.exe": {
+      "sha16": "9be9c989d6ea4834",
+      "size": 87313408
+    },
+    "router-l19.exe": {
+      "sha16": "b193c5796ca22eec",
+      "size": 87389184
+    },
+    "router-l20.exe": {
+      "sha16": "b193c5796ca22eec",
+      "size": 87389184
+    },
+    "router-l4.exe": {
+      "sha16": "a3deec303bae26fa",
+      "size": 87232000
+    },
+    "router-m4.exe": {
+      "sha16": "64f233683a72b67e",
+      "size": 94138368
+    },
+    "router-prod.exe": {
+      "sha16": "b193c5796ca22eec",
+      "size": 87389184
+    },
+    "router-r5.exe": {
+      "sha16": "34e6710900dde55d",
+      "size": 87197696
+    },
+    "router.exe": {
+      "sha16": "64676a990c8eb8a3",
+      "size": 87176192
+    }
+  },
+  "verdict": "PASS",
+  "note": "本文件由 scripts/sea_build.mjs --out dist/.sea-check/router-m4-check.exe 产出（复打验证）。该次产物与交付件 dist/router-m4.exe 字节相同（sha256 一致），故作为 S7a 构建证据落档；复打目录已清理。",
+  "reproducibility": {
+    "checkedAgainst": "dist/router-m4.exe",
+    "deliveredSha256": "64f233683a72b67e987c0f1d30a325a12be1ce3c9188b756ce5d46ffe14f6e36",
+    "rebuiltSha256": "64f233683a72b67e987c0f1d30a325a12be1ce3c9188b756ce5d46ffe14f6e36",
+    "identical": true
+  }
+}

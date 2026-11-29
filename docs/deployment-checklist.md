@@ -11,7 +11,7 @@
 | 崩溃重放 | 原生（`core/recover.mjs`） | 仅 `--resume` + `ROUTER_RECOVER=replay` 时启用 |
 | P3 结算账本 | 已挂（monitor 默认） | `core/governance.mjs#Ledger` 就地复用；`ROUTER_GOVERNANCE=off` 可整体摘除 |
 | P4 预算 hardstop | 已挂（monitor 默认） | `BudgetBook` + `reservation`；`ROUTER_GOVERNANCE_MODE=enforce` 才硬停 |
-| prod exe | **未切流**（`dist/router.exe` 零改动） | 新 exe 由 Operator 在 S7a 以新文件名打包，M5 窗口才切流 |
+| prod exe | **新 exe 已就绪、未切流**（`dist/router.exe` 零改动） | S7a 已由 Operator 打包 `dist/router-m4.exe`（sha16 `64f233683a72b67e` · 94138368 B · `/health` 200 零桩自检过）；M5 窗口才切流，见 §5 |
 | `VERSION` | **未改**（13d8bce） | G2 红 + 已登记，M5 切流窗口由 Operator 结 |
 
 ## 2. 降级登记（P5 / C3 / R5）
@@ -71,3 +71,19 @@ final        {"runId":"r5-drill","limit":8,"spent":7,"state":"RUNNING"}
 | 治理摘除 | `ROUTER_GOVERNANCE=off` | `ROUTER_GOVERNANCE=off node --test core/test.mjs` → 11 例 / fail 0 |
 | 治理只记不拦 | `ROUTER_GOVERNANCE_MODE=monitor` | 默认档位即 monitor（`core/test-governance-p34.mjs` 两档对照用例） |
 | 解线本身要撤 | `git revert <S1-S3 commit>` | 见 `docs/m4-retirement.md` §5 |
+| **exe 回切（新→旧）** | `New-RouterProdSymlink.ps1 -Target router-l20.exe`（再退一档 `-Target router.exe`） | **S7b 已演练**：沙箱 dry-run 建链→重定向通过、旧件 sha 完整（`router-prod`=`router-l20`=`b193c5796ca22eec`、`router.exe`=`64676a990c8eb8a3`）；证据 `work/m4-s7b-rollback-drill.json` |
+| 治理三档 | `ROUTER_GOVERNANCE=off` / `_MODE=monitor` / `_MODE=enforce` | **S7b 已演练**：off→不挂载 · monitor→只记不拦（spent 5 RUNNING） · enforce→`interrupted` + `HALTED` |
+
+## 5. M5 切流口径（S7a 口径发现的落实项）
+
+`ROUTER_EXE_HEAD` 是**运行时**读取（`bin/router-exe.mjs#resolveBuildHead`：env > `VERSION` 文件 > unknown），
+不烧进二进制 —— 同一个 blob 复打出来的 exe 字节完全相同（S7a 实测 sha256 一致）。因此切流必须**成组**做：
+
+| 步 | 动作 | 判据 |
+|---|---|---|
+| 1 | `powershell -NoProfile -File scripts/New-RouterProdSymlink.ps1 -Target router-m4.exe`（stable 链指向新 exe） | `router-prod.exe` sha16 == `router-m4.exe` sha16 |
+| 2 | 停旧实例 → 起新实例，**启动口径注入** `ROUTER_EXE_HEAD=<切流时 git short HEAD>`（watchdog/计划任务 env），或在该窗口按流程写 `VERSION` | `GET /health` → `head == git HEAD`（G2 转绿） |
+| 3 | 冒烟：`curl 127.0.0.1:3931/health` + 面板四页 + `node scripts/sea_build.mjs --verify-only dist/router-m4.exe` | 200 / `pg_target` 与线上一致 / 自检 PASS |
+| 4 | 回滚点：`-Target router-l20.exe`（回到当前 prod exe）、`ROUTER_SCHED=legacy`、`ROUTER_GOVERNANCE=off` | 三条均已演练（§4） |
+
+> 未做第 2 步而只换 exe 文件 = `head` 回落到 `VERSION`（13d8bce），G2 仍红。这是 M4 阶段刻意不动 `VERSION` 的直接后果，已登记。
