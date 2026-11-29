@@ -4,6 +4,7 @@
 //
 // 用法：
 //   node scripts/retirement-scan.mjs --write        # 冻结退役清单 + 当前引用图（docs/retirement/m4-retirement.json）
+//                                                   # 注意：已有清单里的「退役前 baseline 快照」原样保留（证据不可被现状覆盖）
 //   node scripts/retirement-scan.mjs --check        # 校验：清单覆盖 / 无死链 / 运行路径已解线（exit 0 = 绿）
 //   node scripts/retirement-scan.mjs --json         # 机器可读
 //
@@ -29,19 +30,33 @@ export const RUNTIME_ENTRYPOINTS = Object.freeze(['router.mjs']);
  *   wave: 'S3'          = M4 移出运行路径（文件保留 + 单测保留；物理删除待 M5 基线重冻）
  *         'M5-deferred' = 本阶**不退役**，需先落 Alma 侧替代件；原因必须写清
  *   status: 'de-wired'（已移出运行路径）| 'in-runtime'（仍在运行路径）| 'deleted'
+ *   deferral: 非删除态的必填块（M6 起强制）——延后必须写明「谁复核、什么决定、被什么挡住、双签有无」，
+ *             杜绝「静默保留」；翻成 `deleted` 时 dual_sign 必须为 true（见 check()）。
  */
 export const RETIREMENT_TARGETS = Object.freeze([
   {
     id: 'scheduler', path: 'core/scheduler.mjs', wave: 'S3', status: 'de-wired', retire_by: 'M5',
-    reason: '派发判定迁 core/readiness.mjs + core/sched-native.mjs；旧件留作 ROUTER_SCHED=legacy 回退（物理删除需 M5 基线重冻）'
+    reason: '派发判定迁 core/readiness.mjs + core/sched-native.mjs；旧件留作 ROUTER_SCHED=legacy 回退（物理删除需 M5 基线重冻）',
+    deferral: {
+      reviewed_at: 'M6', decision: 'deferred', dual_sign: false,
+      blockers: ['G4 冻结基线含 scheduler 用例（删文件即删用例，须重冻 p2p=322 基线）', '重冻须 Planner + Evaluator 双签（spec §6.1），M6 未签']
+    }
   },
   {
     id: 'main-agent-loop', path: 'core/main-agent-loop.mjs', wave: 'S3', status: 'de-wired', retire_by: 'M5',
-    reason: '崩溃重放（recoverInterrupted）迁 core/recover.mjs；S-MAIN 循环改由 Alma 线程 + scheduling skill 承载'
+    reason: '崩溃重放（recoverInterrupted）迁 core/recover.mjs；S-MAIN 循环改由 Alma 线程 + scheduling skill 承载',
+    deferral: {
+      reviewed_at: 'M6', decision: 'deferred', dual_sign: false,
+      blockers: ['替代件已在位（core/recover.mjs），无功能阻断；仅剩「删测试 → 重冻基线」这一步', '重冻须 Planner + Evaluator 双签（spec §6.1），M6 未签']
+    }
   },
   {
     id: 'rpc', path: 'core/rpc.mjs', wave: 'M5-deferred', status: 'in-runtime', retire_by: 'M5',
-    deferred_reason: 'rpc 是**工具面传输**（board MCP 直连经 lib/board-server.mjs → /rpc），不是派发面。M4 退役它等于当场断掉全部工具调用，与「每步 fail=0 / 零触 prod」直接冲突；须先落 Alma 侧新传输再退'
+    deferred_reason: 'rpc 是**工具面传输**（board MCP 直连经 lib/board-server.mjs → /rpc），不是派发面。M4 退役它等于当场断掉全部工具调用，与「每步 fail=0 / 零触 prod」直接冲突；须先落 Alma 侧新传输再退',
+    deferral: {
+      reviewed_at: 'M6', decision: 'deferred', dual_sign: false,
+      blockers: ['Alma 侧传输半成：ROUTER_MCP_DIRECT=1 直连形态已实作，但默认仍是 RPC，且 router /rpc 端点无替代', 'router.mjs 仍静态 import startRpcServer（退役即断工具面）', '删模块 + 删基线用例须双签重冻']
+    }
   },
   ...[
     ['claude-main', 'lib/claude-main.mjs'],
@@ -51,7 +66,11 @@ export const RETIREMENT_TARGETS = Object.freeze([
     ['zcode-app-server', 'lib/zcode-app-server.mjs']
   ].map(([id, p]) => ({
     id, path: p, wave: 'M5-deferred', status: 'in-runtime', retire_by: 'M5',
-    deferred_reason: '主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话'
+    deferred_reason: '主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话',
+    deferral: {
+      reviewed_at: 'M6', decision: 'deferred', dual_sign: false,
+      blockers: ['Alma 侧会话宿主不在本仓（无接管件），router.mjs 仍是唯一宿主', '删模块 = 主代理会话当场失去实现（与 fail=0 冲突）', '删基线用例须双签重冻']
+    }
   }))
 ]);
 
@@ -149,14 +168,26 @@ export function baselineEntrypointRefs(head = null) {
   return out;
 }
 
-export function buildManifest(graph = scanGraph()) {
+/**
+ * 生成清单。
+ * `baseline` 是「**退役前**入口引用快照」——它是证据，只能取一次：已有清单里的 baseline **默认原样保留**，
+ * 绝不用「当前 HEAD」重算（否则解线后重跑 --write 会把证据覆盖成现状，M6 首跑即踩过此坑）。
+ * 需要重取时显式传 `{ preserveBaseline: false }`，且必须先落账说明为什么。
+ */
+export function buildManifest(graph = scanGraph(), { preserveBaseline = true } = {}) {
   let head = null;
   try { head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { head = null; }
+  let prior = null;
+  try { prior = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')); } catch { prior = null; }
+  const keepPriorBaseline = preserveBaseline && prior?.baseline && Object.keys(prior.baseline).length > 0;
+  const baseline = keepPriorBaseline ? prior.baseline : baselineEntrypointRefs(head);
+  const baselineHead = keepPriorBaseline ? (prior.baseline_head ?? prior.head ?? null) : head;
   return {
     schema: MANIFEST_SCHEMA,
     frozenAt: new Date().toISOString().slice(0, 10),
     head,
-    baseline: baselineEntrypointRefs(head),
+    baseline_head: baselineHead,
+    baseline,
     entrypoints: [...RUNTIME_ENTRYPOINTS],
     switch: {
       sched: { env: 'ROUTER_SCHED', values: ['alma', 'legacy'], default: 'alma', hint: 'legacy = 回旧 core/scheduler.mjs' },
@@ -167,6 +198,7 @@ export function buildManifest(graph = scanGraph()) {
       id: t.id, path: t.path, wave: t.wave, status: t.status, retire_by: t.retire_by,
       ...(t.reason ? { reason: t.reason } : {}),
       ...(t.deferred_reason ? { deferred_reason: t.deferred_reason } : {}),
+      ...(t.deferral ? { deferral: t.deferral } : {}),
       present: fs.existsSync(path.join(ROOT, t.path)),
       importers: graph.byTarget.get(t.path) || { static: [], dynamic: [] }
     }))
@@ -180,6 +212,19 @@ export function check() {
     const exists = fs.existsSync(path.join(ROOT, t.path));
     if (!exists && t.wave !== 'deleted') problems.push({ kind: 'missing-target', target: t.id, path: t.path, detail: '退役目标不在仓内（不允许用删文件假装退役）' });
     if (t.wave === 'M5-deferred' && !t.deferred_reason) problems.push({ kind: 'missing-reason', target: t.id, detail: 'M5-deferred 必须写明延后原因' });
+    // M6 起：非删除态必须带 deferral 块（不许「静默保留」）。
+    if (t.status !== 'deleted') {
+      const d = t.deferral;
+      if (!d) problems.push({ kind: 'missing-deferral', target: t.id, detail: '非删除态必须登记 deferral（reviewed_at/decision/blockers/dual_sign），不许静默保留' });
+      else {
+        if (!d.reviewed_at || !d.decision) problems.push({ kind: 'missing-deferral', target: t.id, detail: 'deferral 必须写明 reviewed_at 与 decision' });
+        if (!Array.isArray(d.blockers) || d.blockers.length === 0) problems.push({ kind: 'missing-deferral', target: t.id, detail: 'deferral.blockers 不得为空（延后必须写清被什么挡住）' });
+      }
+    }
+    // 反作弊：翻成删除态必须先有双签，否则门红。
+    if (t.status === 'deleted' && t.deferral?.dual_sign !== true) {
+      problems.push({ kind: 'unsigned-delete', target: t.id, detail: '删除态需 deferral.dual_sign=true（spec §6.1 基线重冻双签），无签名不得翻删除态' });
+    }
   }
   for (const d of graph.deadLinks) problems.push({ kind: 'dead-link', ...d });
   problems.push(...runtimeWiringProblems(graph).map(p => ({ ...p, detail: `${p.entry} 仍静态引用 wave=S3 目标（应经 core/dispatch.mjs 动态拉起）` })));
@@ -203,8 +248,11 @@ function write() {
   fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify({
     written: rel(MANIFEST_PATH), targets: manifest.targets.length, head: manifest.head,
+    baseline_head: manifest.baseline_head,
+    baseline_preserved: manifest.baseline_head !== manifest.head,
     de_wired: manifest.targets.filter(t => t.status === 'de-wired').map(t => t.id),
-    deferred: manifest.targets.filter(t => t.wave === 'M5-deferred').map(t => t.id)
+    deferred: manifest.targets.filter(t => t.wave === 'M5-deferred').map(t => t.id),
+    deferrals: manifest.targets.filter(t => t.deferral).map(t => `${t.id}:${t.deferral.decision}${t.deferral.dual_sign ? '(dual_sign)' : ''}`)
   }));
 }
 

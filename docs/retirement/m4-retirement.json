@@ -1,7 +1,8 @@
 {
   "schema": "m4-retirement-manifest/v1",
   "frozenAt": "2026-11-29",
-  "head": "8ac757d",
+  "head": "35581e8",
+  "baseline_head": "8ac757d",
   "baseline": {
     "router.mjs": {
       "static": [
@@ -75,6 +76,15 @@
       "status": "de-wired",
       "retire_by": "M5",
       "reason": "派发判定迁 core/readiness.mjs + core/sched-native.mjs；旧件留作 ROUTER_SCHED=legacy 回退（物理删除需 M5 基线重冻）",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "G4 冻结基线含 scheduler 用例（删文件即删用例，须重冻 p2p=322 基线）",
+          "重冻须 Planner + Evaluator 双签（spec §6.1），M6 未签"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -95,6 +105,15 @@
       "status": "de-wired",
       "retire_by": "M5",
       "reason": "崩溃重放（recoverInterrupted）迁 core/recover.mjs；S-MAIN 循环改由 Alma 线程 + scheduling skill 承载",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "替代件已在位（core/recover.mjs），无功能阻断；仅剩「删测试 → 重冻基线」这一步",
+          "重冻须 Planner + Evaluator 双签（spec §6.1），M6 未签"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -111,6 +130,16 @@
       "status": "in-runtime",
       "retire_by": "M5",
       "deferred_reason": "rpc 是**工具面传输**（board MCP 直连经 lib/board-server.mjs → /rpc），不是派发面。M4 退役它等于当场断掉全部工具调用，与「每步 fail=0 / 零触 prod」直接冲突；须先落 Alma 侧新传输再退",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "Alma 侧传输半成：ROUTER_MCP_DIRECT=1 直连形态已实作，但默认仍是 RPC，且 router /rpc 端点无替代",
+          "router.mjs 仍静态 import startRpcServer（退役即断工具面）",
+          "删模块 + 删基线用例须双签重冻"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -127,6 +156,16 @@
       "status": "in-runtime",
       "retire_by": "M5",
       "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "Alma 侧会话宿主不在本仓（无接管件），router.mjs 仍是唯一宿主",
+          "删模块 = 主代理会话当场失去实现（与 fail=0 冲突）",
+          "删基线用例须双签重冻"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -142,6 +181,16 @@
       "status": "in-runtime",
       "retire_by": "M5",
       "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "Alma 侧会话宿主不在本仓（无接管件），router.mjs 仍是唯一宿主",
+          "删模块 = 主代理会话当场失去实现（与 fail=0 冲突）",
+          "删基线用例须双签重冻"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -157,6 +206,16 @@
       "status": "in-runtime",
       "retire_by": "M5",
       "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "Alma 侧会话宿主不在本仓（无接管件），router.mjs 仍是唯一宿主",
+          "删模块 = 主代理会话当场失去实现（与 fail=0 冲突）",
+          "删基线用例须双签重冻"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -172,6 +231,16 @@
       "status": "in-runtime",
       "retire_by": "M5",
       "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "Alma 侧会话宿主不在本仓（无接管件），router.mjs 仍是唯一宿主",
+          "删模块 = 主代理会话当场失去实现（与 fail=0 冲突）",
+          "删基线用例须双签重冻"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
@@ -187,6 +256,16 @@
       "status": "in-runtime",
       "retire_by": "M5",
       "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "deferral": {
+        "reviewed_at": "M6",
+        "decision": "deferred",
+        "dual_sign": false,
+        "blockers": [
+          "Alma 侧会话宿主不在本仓（无接管件），router.mjs 仍是唯一宿主",
+          "删模块 = 主代理会话当场失去实现（与 fail=0 冲突）",
+          "删基线用例须双签重冻"
+        ]
+      },
       "present": true,
       "importers": {
         "static": [
