@@ -120,17 +120,20 @@ if (reportFile && fs.existsSync(reportFile)) {
   });
 }
 
-// G8 决策对拍门（M3 口径 = M1 四件 + M2 五件 + M3 就绪/唤醒/租约 + 调度决策对拍脚本）
+// G8 决策对拍门（M4 口径 = M1 四件 + M2 五件 + M3 就绪/唤醒/租约 + M4 双轨派发/退役/P3-P4）
 {
   const res = run(process.execPath, ['--test',
     'core/test-verdict-merge.mjs', 'core/test-plan-graph.mjs', 'core/test-route-honesty.mjs', 'core/test-verified-loop.mjs',
     'core/test-admission.mjs', 'core/test-claims9.mjs', 'core/test-alma-store.mjs', 'core/test-session-tools.mjs', 'core/test-mcp-direct.mjs',
-    'core/test-readiness.mjs', 'core/test-wakeup.mjs', 'core/test-lease.mjs']);
+    'core/test-readiness.mjs', 'core/test-wakeup.mjs', 'core/test-lease.mjs',
+    'core/test-sched-native.mjs', 'core/test-dispatch-retirement.mjs', 'core/test-governance-p34.mjs']);
   const cmp = run(process.execPath, ['scripts/sched-compare.mjs']);
+  const retire = run(process.execPath, ['scripts/retirement-scan.mjs', '--check']);
+  const ok = res.code === 0 && cmp.code === 0 && retire.code === 0;
   record({
-    gate: 'G8', name: '决策对拍门（M3：权限/图/路由/标签/准入/claims/状态/调度/唤醒/租约）', ok: res.code === 0 && cmp.code === 0,
-    detail: res.code === 0 && cmp.code === 0 ? '12 文件专项用例全绿 + sched-compare 对拍差异=0' : '专项用例或对拍红，禁止进阶',
-    evidence: 'node --test（G8 12 文件）+ node scripts/sched-compare.mjs'
+    gate: 'G8', name: '决策对拍门（M4：权限/图/路由/标签/准入/claims/状态/调度/唤醒/租约/双轨派发/退役/P3-P4）', ok,
+    detail: ok ? '15 文件专项用例全绿 + sched-compare 对拍差异=0 + 退役清单门绿（无死链/已解线）' : '专项用例、对拍或退役清单红，禁止进阶',
+    evidence: 'node --test（G8 15 文件）+ node scripts/sched-compare.mjs + node scripts/retirement-scan.mjs --check'
   });
 }
 

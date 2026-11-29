@@ -11,7 +11,7 @@
 | 新增工具 | 可以 | 改 `TOOL_SCHEMAS` → `--write` → 当阶 ledger 记一笔 |
 | 新增可选字段/描述措辞（不影响调用面） | 可以 | 同上；G7 会红一次，重写快照即恢复 |
 | 改必填字段 / 删字段 / 改类型 / 改名 / 删工具 | **不可以** | 走「快照更新签字」（Planner + Evaluator 双签，写入当阶 ledger）；否则 G7 红 = 阻断进阶 |
-| 预留位（P1 15 错误码 / C4 三工具） | 只增不改 | 改字面量 = G7 红 = 回滚该改动 |
+| 预留位（P1 15 错误码 / C4 三工具 / P3 两工具 / P4 两工具） | 只增不改 | 改字面量 = G7 红 = 回滚该改动 |
 
 理由：外部 CLI 通过 board MCP 调用面是**跨版本契约**；M2 起 `board MCP server` 要直连新状态源，
 调用方不能因为内核换实现而改参数。
@@ -22,6 +22,13 @@
   M2 落地 P1 时按 Paperclip `execution-admission` 的实现逐条校准，**只允许改注释/补位**。
 - **C4 三工具占位**：`open_session` / `send_session` / `close_session`，各带三级回执分级
   （`accepted` / `progress` / `terminal`）。M2 实作时三工具从「reserved」转正，仍然只增不改。
+- **P3 结算账本 2 工具扩展位（M4 新增，仍 reserved）**：`settle_run` / `read_settlement`。
+  M4 的 P3 **实作**不在工具面，而在执行器侧：`core/governance.mjs#Ledger` 就地复用 +
+  `core/governance-p34.mjs#P3SettlementLedger`（结算 5 步序投影）。工具形状先占位，**转正要走快照更新签字**。
+- **P4 预算 hardstop 2 工具扩展位（M4 新增，仍 reserved）**：`reserve_budget` / `read_budget`。
+  实作 = `core/governance.mjs#BudgetBook` + `core/governance-p34.mjs#P4BudgetHardstop`（reservation + guard 两档）。
+
+> M4 的 reserved 段因此是 `15 + 3 + 2 + 2`（P1 错误码 / C4 / P3 / P4）。改这四个预留位的**任何字面量** = G7 红 = 回滚该改动。
 
 ## 3. 用法
 

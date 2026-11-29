@@ -1,0 +1,199 @@
+{
+  "schema": "m4-retirement-manifest/v1",
+  "frozenAt": "2026-11-29",
+  "head": "8ac757d",
+  "baseline": {
+    "router.mjs": {
+      "static": [
+        "core/board.mjs",
+        "core/rpc.mjs",
+        "core/scheduler.mjs",
+        "core/backend.mjs",
+        "core/scheduler-pg.mjs",
+        "core/main-agent-loop.mjs",
+        "core/l2-wireup.mjs",
+        "core/concurrency.mjs",
+        "core/workspace.mjs",
+        "core/state-store.mjs",
+        "lib/config.mjs",
+        "lib/claude.mjs",
+        "lib/zcode.mjs",
+        "lib/devin.mjs",
+        "lib/codex.mjs",
+        "lib/opencode.mjs",
+        "lib/antigravity.mjs",
+        "lib/cindy.mjs",
+        "lib/dsh.mjs",
+        "lib/spawn-util.mjs",
+        "lib/claude-main.mjs",
+        "lib/oneshot-main.mjs",
+        "lib/zcode-app-server.mjs",
+        "lib/acp-main.mjs",
+        "lib/agy-main.mjs",
+        "lib/thread.mjs",
+        "lib/prompts.mjs",
+        "lib/worktree.mjs",
+        "chat-agent/index.mjs"
+      ],
+      "dynamic": []
+    }
+  },
+  "entrypoints": [
+    "router.mjs"
+  ],
+  "switch": {
+    "sched": {
+      "env": "ROUTER_SCHED",
+      "values": [
+        "alma",
+        "legacy"
+      ],
+      "default": "alma",
+      "hint": "legacy = 回旧 core/scheduler.mjs"
+    },
+    "governance": {
+      "env": "ROUTER_GOVERNANCE_MODE",
+      "values": [
+        "monitor",
+        "enforce"
+      ],
+      "default": "monitor"
+    },
+    "governanceOff": {
+      "env": "ROUTER_GOVERNANCE",
+      "values": [
+        "off"
+      ],
+      "default": "(unset)"
+    }
+  },
+  "targets": [
+    {
+      "id": "scheduler",
+      "path": "core/scheduler.mjs",
+      "wave": "S3",
+      "status": "de-wired",
+      "retire_by": "M5",
+      "reason": "派发判定迁 core/readiness.mjs + core/sched-native.mjs；旧件留作 ROUTER_SCHED=legacy 回退（物理删除需 M5 基线重冻）",
+      "present": true,
+      "importers": {
+        "static": [
+          "core/test-readiness.mjs",
+          "core/test-sched-native.mjs",
+          "core/test.mjs",
+          "scripts/sched-compare.mjs"
+        ],
+        "dynamic": [
+          "core/dispatch.mjs"
+        ]
+      }
+    },
+    {
+      "id": "main-agent-loop",
+      "path": "core/main-agent-loop.mjs",
+      "wave": "S3",
+      "status": "de-wired",
+      "retire_by": "M5",
+      "reason": "崩溃重放（recoverInterrupted）迁 core/recover.mjs；S-MAIN 循环改由 Alma 线程 + scheduling skill 承载",
+      "present": true,
+      "importers": {
+        "static": [
+          "core/test-main-agent-loop.mjs",
+          "core/test-sched-native.mjs"
+        ],
+        "dynamic": []
+      }
+    },
+    {
+      "id": "rpc",
+      "path": "core/rpc.mjs",
+      "wave": "M5-deferred",
+      "status": "in-runtime",
+      "retire_by": "M5",
+      "deferred_reason": "rpc 是**工具面传输**（board MCP 直连经 lib/board-server.mjs → /rpc），不是派发面。M4 退役它等于当场断掉全部工具调用，与「每步 fail=0 / 零触 prod」直接冲突；须先落 Alma 侧新传输再退",
+      "present": true,
+      "importers": {
+        "static": [
+          "core/test.mjs",
+          "router.mjs"
+        ],
+        "dynamic": []
+      }
+    },
+    {
+      "id": "claude-main",
+      "path": "lib/claude-main.mjs",
+      "wave": "M5-deferred",
+      "status": "in-runtime",
+      "retire_by": "M5",
+      "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "present": true,
+      "importers": {
+        "static": [
+          "router.mjs"
+        ],
+        "dynamic": []
+      }
+    },
+    {
+      "id": "oneshot-main",
+      "path": "lib/oneshot-main.mjs",
+      "wave": "M5-deferred",
+      "status": "in-runtime",
+      "retire_by": "M5",
+      "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "present": true,
+      "importers": {
+        "static": [
+          "router.mjs"
+        ],
+        "dynamic": []
+      }
+    },
+    {
+      "id": "acp-main",
+      "path": "lib/acp-main.mjs",
+      "wave": "M5-deferred",
+      "status": "in-runtime",
+      "retire_by": "M5",
+      "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "present": true,
+      "importers": {
+        "static": [
+          "router.mjs"
+        ],
+        "dynamic": []
+      }
+    },
+    {
+      "id": "agy-main",
+      "path": "lib/agy-main.mjs",
+      "wave": "M5-deferred",
+      "status": "in-runtime",
+      "retire_by": "M5",
+      "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "present": true,
+      "importers": {
+        "static": [
+          "router.mjs"
+        ],
+        "dynamic": []
+      }
+    },
+    {
+      "id": "zcode-app-server",
+      "path": "lib/zcode-app-server.mjs",
+      "wave": "M5-deferred",
+      "status": "in-runtime",
+      "retire_by": "M5",
+      "deferred_reason": "主代理会话宿主（*-main）。退役前提是 Alma 侧接管主代理会话（M5 窗口）；M4 内 router 仍是宿主，退役即无主代理会话",
+      "present": true,
+      "importers": {
+        "static": [
+          "router.mjs"
+        ],
+        "dynamic": []
+      }
+    }
+  ]
+}

@@ -21,10 +21,12 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Board } from './core/board.mjs';
 import { startRpcServer } from './core/rpc.mjs';
-import { Scheduler } from './core/scheduler.mjs';
 import { backendMode, openPgBackend } from './core/backend.mjs';
 import { ensureDispatchTicket, attachEventPersistence } from './core/scheduler-pg.mjs';
-import { recoverInterrupted } from './core/main-agent-loop.mjs';
+// M4 S2/S3：派发面双轨闸（ROUTER_SCHED=alma/legacy）与崩溃重放都走**动态 import**——
+// 旧 core/scheduler.mjs / core/main-agent-loop.mjs 已从本文件的静态引用图解线（回退时按需拉起）。
+import { governanceMode, ToolGateway, PgGovernanceStore } from './core/governance.mjs';
+import { bindRouterGovernance } from './core/governance-p34.mjs';
 import { createL2Wireup } from './core/l2-wireup.mjs';
 import { WakeQueue } from './core/concurrency.mjs';
 import { Workspace } from './core/workspace.mjs';
@@ -298,8 +300,36 @@ const concurrency = Object.fromEntries(agentNames.map(n => [n,
   ((isChatModel(n) ? CFG.llm[n] : CFG[n])?.maxConcurrent ?? Infinity)
 ]));
 const capLabel = v => Number.isFinite(v) ? v : '∞';
-const scheduler = new Scheduler({ board, agents: agentNames, concurrency, run: runTask });
+// M4 S2/S3 · 派发闸：默认 alma（core/sched-native.mjs，判定走 core/readiness.mjs + scheduling skill）；
+// ROUTER_SCHED=legacy 一键回旧 Scheduler（core/scheduler.mjs，逐字未改）。两路对外形状一致。
+const { createScheduler, schedMode, schedSwitchHint } = await import('./core/dispatch.mjs');
+const dispatch = await createScheduler({ board, agents: agentNames, concurrency, run: runTask });
+const scheduler = dispatch.scheduler;
 if (pgBoard) attachEventPersistence({ board, scheduler, boardPg: pgBoard });
+// M4 S4/S5 · P3 结算账本 + P4 预算 hardstop（选项 A：就地接 core/governance.mjs，不重写）。
+// 三档：ROUTER_GOVERNANCE=off（完全不挂 = legacy）· ROUTER_GOVERNANCE_MODE=monitor（默认，只记不拦）· enforce（耗尽硬停）。
+const GOV_OFF = String(process.env.ROUTER_GOVERNANCE || '').trim().toLowerCase() === 'off';
+let governance = null;
+{
+  const govMode = governanceMode(process.env);
+  if (!GOV_OFF) {
+    const govStore = pgBoard?.client && typeof pgBoard.client.query === 'function'
+      ? new PgGovernanceStore({ pool: pgBoard.client, logger: m => log(C.yellow(m)) })
+      : null;
+    if (govStore) govStore.applySchema().catch(e => log(C.yellow(`[governance] 治理表 DDL 失败（fail-open）: ${e?.message || e}`)));
+    const gateway = new ToolGateway({
+      mode: govMode, store: govStore,
+      onHalt: ({ taskId, reason }) => {
+        log(C.red(`  ⛔ 预算硬停（P4）：${taskId ?? '-'} ${reason}`));
+        if (taskId != null) board.updateTask(String(taskId), { status: 'failed', result: `governance halted: ${reason}` }, 'governance');
+      }
+    });
+    governance = bindRouterGovernance({ gateway, board, logger: m => log(C.yellow(m)) });
+    log(C.dim(`[governance] 模式=${govMode} · 结算账本=P3 · 预算hardstop=P4 · 落账=${govStore ? 'PG' : '内存'} · 回滚=ROUTER_GOVERNANCE=off|ROUTER_GOVERNANCE_MODE=monitor`));
+  } else {
+    log(C.dim('[governance] ROUTER_GOVERNANCE=off：P3/P4 未挂载（legacy 行为）'));
+  }
+}
 // L2 生产接线：IntelRouter（意图/亲和/bandit）+ RunStore（run 隔离）+ SettingsStore（settings 只读）。
 // 默认内存后端；PG 经既有 BoardPg.client 注入。全链 fail-open，不改派发决策。
 const l2 = createL2Wireup({ root: path.join(runDir, 'runs'), seats: agentNames, pgClient: pgBoard?.client || null });
@@ -408,6 +438,7 @@ async function shutdown(code) {
   if (shuttingDown) return;
   shuttingDown = true;
   await scheduler.drain();                       // 等在跑的任务结束并收割
+  try { await governance?.settle(); } catch { /* 落账 fail-open */ }  // P3 结算/落账冲刷（fail-open）
   while (mainSession?.busy) await new Promise(r => setTimeout(r, 500));
   try { mainSession?.stop(); } catch {}
   printSummary();
@@ -512,6 +543,7 @@ function trySwitchMain() {
 async function main() {
   log(C.b(`Agent Router（${args.chat ? '对话模式' : '目标模式'}）`), C.dim(`${args.chat ? '消息' : '目标'}: ${oneLine(args.goal, 200)}`));
   log(C.dim(`工作目录: ${repo} · 主代理: ${agentLabel(args.main)} · 子代理: ${agentNames.map(n => `${n}×${capLabel(concurrency[n])}`).join(', ') || '(无)'} · ${args.worktree ? '全部隔离（worktree）' : `直通${workspace.git ? '（git）' : '（非 git 目录）'}`} · ${collab === 'peer' ? '平等互联模式' : '管理者模式'} · 数据: ${runDir}`));
+  log(C.dim(`派发: ${schedSwitchHint(dispatch.mode)}`));
   if (workspace.git && hasPendingChanges(repo)) log(C.yellow('  ⚠ 工作目录有未提交改动：子代理只提交自己改的文件，这些改动会保留原样。'));
 
   // consult：所有 agent 都能向配置的对话模型请教（主代理就是该模型时不提供给主代理）
@@ -532,6 +564,8 @@ async function main() {
   rpcCtx = {
     board, roster: ROSTER, chat: args.chat, extra,
     get mode() { return collab; }, // 平等互联（peer）/ 管理者（manager），运行中可经 set_mode 切换
+    // M4 S4/S5：工具调用收口（monitor 只记不拦 / enforce 耗尽硬停）；off 时该键不存在 = 纯 legacy
+    ...(governance ? { governance } : {}),
     cancel: (id, reason) => scheduler.cancel(id, reason),
     onCall: (caller, name, input) => { noteActivity(); log(C.dim(`  [${caller}] ⚙ ${name} ${oneLine(JSON.stringify(input), 120)}`)); }
   };
@@ -542,6 +576,8 @@ async function main() {
   // ROUTER_RECOVER=replay 时走 S0 重放：CLAIMED+in_progress 回到 pending 重新派发，部分结果留档。
   const RECOVER_MODE = String(process.env.ROUTER_RECOVER || '').toLowerCase();
   if (args.resume && RECOVER_MODE === 'replay') {
+    // M4 S3：重放语义已迁到原生 core/recover.mjs（旧 core/main-agent-loop.mjs 不再在静态引用图里）
+    const { recoverInterrupted } = await import('./core/recover.mjs');
     const rec = recoverInterrupted(board, { by: 'S0-replay' });
     for (const r of rec.recovered) {
       log(C.cyan(`[${stamp()}] ⟲ ${r.id}「${r.title}」从 S0 重放恢复（in_progress → pending；部分结果${r.preserved_result ? '已留档' : '为空'}）`));

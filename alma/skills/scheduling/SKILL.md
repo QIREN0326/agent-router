@@ -5,9 +5,12 @@ description: 调度规则（M3）——派发/续派/取消走线程派发 + 本
 
 # 调度规则（M3 / 派发面迁移）
 
-> 权威实现：`core/readiness.mjs`（就绪判定）、`core/wakeup.mjs`（P2 三态/队列/公平）、`core/lease.mjs`（C1 租约）。
+> 权威实现：`core/readiness.mjs`（就绪判定）、`core/sched-native.mjs`（执行框，M4 起默认）、
+> `core/wakeup.mjs`（P2 三态/队列/公平）、`core/lease.mjs`（C1 租约）、`core/recover.mjs`（崩溃重放）。
 > 上游语义：Paperclip wake-queue（P2）、CrewVela store/executor（C1）；判定细节见 NOTICE。
-> 回滚：`ROUTER_SCHED=legacy`（回旧 Scheduler；旧件 M3 未删）；`ROUTER_LEASE=off`（fail-safe 只告警）。
+> 双轨：`core/dispatch.mjs` 按 `ROUTER_SCHED` 选实现——`alma`（默认，本 skill 的判定面）/ `legacy`（旧 `core/scheduler.mjs`）；
+> 另有 `ROUTER_LEASE=off`（fail-safe 只告警）、`ROUTER_GOVERNANCE=off`（摘除 P3/P4 收口）。
+> 退役清单与回退证据：`docs/m4-retirement.md`、`docs/retirement/m4-retirement.json`。
 
 ## 1. 就绪判定（确定性 tool，不看措辞）
 

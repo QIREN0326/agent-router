@@ -11,8 +11,8 @@
 | **G4** | acceptance-gate | `node scripts/acceptance-gate.mjs --report <TAP 报告> --baseline scripts/acceptance-baseline.json` | M2 重冻绿：p2p=307 / f2p=1 / tests=320（**双签重冻** 2026-11-29：总控拍板 + Evaluator 复验，理由=M1 后新增 65 用例超出旧冻结面；此后每阶如需重冻同样走双签） |
 | **G5** | 仓库纪律门 | `git status --porcelain`；`git rev-list --left-right --count qr/main...HEAD` | 提交前工作区有改动（属预期）；提交后干净，与 qr 同步 |
 | **G6** | prod 只读观测门 | `GET 127.0.0.1:3931/health`；进程 93744；`logs/router-prod-watchdog.state.json` | 绿：200 / pid 93744 / misses=0（只读） |
-| **G7** | 契约快照门 | `node scripts/schema-snapshot.mjs --check` | 绿：10 工具 + 预留位（15 错误码 / 3 工具）diff=0 |
-| **G8** | 决策对拍门 | M1 四件（权限/图/路由/标签）+ M2 起加：`core/test-admission.mjs`（15 码表驱动）`core/test-claims9.mjs`（状态机）`core/test-alma-store.mjs`（状态对拍 diff=0）`core/test-session-tools.mjs` `core/test-mcp-direct.mjs` | M1 绿；M2 口径扩为 9 文件（见 scripts/gates.mjs G8） |
+| **G7** | 契约快照门 | `node scripts/schema-snapshot.mjs --check` | 绿：10 工具 + 预留位（15 错误码 / C4 3 工具 / P3 2 工具 / P4 2 工具）diff=0 |
+| **G8** | 决策对拍门 | M1 四件（权限/图/路由/标签）+ M2 五件（准入/claims/状态/会话/MCP直连）+ M3 三件（就绪/唤醒/租约）+ M4 三件（双轨派发对拍/退役清单/ P3-P4 结算预算）+ `scripts/sched-compare.mjs` + `scripts/retirement-scan.mjs --check` | M1 绿；M2 扩 9 文件；M3 扩 12 文件；**M4 扩 15 文件 + 退役清单门**（见 `scripts/gates.mjs` G8） |
 
 ## 门 × 阶（M1 行）
 
@@ -52,6 +52,22 @@
 | G6 | ● | 绿（只读） |
 | G7 | ● | 绿（预留位不变） |
 | G8 | ●（调度） | 绿（12 文件专项 + `scripts/sched-compare.mjs` 对拍差异=0） |
+
+## 门 × 阶（M4 行）
+
+| 门 | M4 要求 | 状态 |
+|---|---|---|
+| G1 | ● | 绿（**358 / 354 / 0 / 4**；M4 新增 23 用例随件入账：双轨派发 7 + 退役清单 6 + P3-P4 10） |
+| G2 | ● | 红 + 已登记原因（同 M1–M3；`VERSION`=13d8bce 是 prod `/health.head_source` 真相源，M5 切流窗口结） |
+| G3 | ● | 绿（NOTICE 条目 16；P3/P4 落地列 + P5/C3/R5 降级列补齐；源 pin 行段由 H1 补入并逐条复核存在） |
+| G4 | ● | 绿（`verdict=PASS p2p=322 f2p=1`；M4 新增用例**未并入**旧冻结基线——G4 判据是「基线 p2p/f2p 全过」，扩基线需双签） |
+| G5 | ● | 绿（提交后复核） |
+| G6 | ● | 绿（只读：`pid93744=alive · /health=200 head=13d8bce backend=pg pg=5434 · watchdog misses=0`） |
+| G7 | ● | 绿（reserved=15+3+2+2；P3/P4 工具形状只进 reserved 扩展位，未转正） |
+| G8 | ●（派发/退役/P3-P4） | 绿（15 文件专项 + sched-compare 差异=0 + 退役清单门：8 目标 / 死链=0 / 已解线） |
+
+> M4 的 `G2` 仍为「红 + 已登记」：`VERSION` 是 prod 运行时真相源，改它 = 触 prod，与「M5 前零触 prod」冲突。
+> 处置窗口见 `docs/version-ledger.md` §1（M5 切流时由 Operator 与新 exe 一并落位）。
 
 ## 为什么 G2 在 M1 记「红 + 原因」而不是硬改绿
 

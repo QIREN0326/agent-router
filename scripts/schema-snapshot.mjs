@@ -85,7 +85,9 @@ function write() {
     written: [SNAPSHOT_PATH, MANIFEST_PATH].map(p => path.relative(process.cwd(), p)),
     tools: Object.keys(snap.tools).length,
     reserved_error_codes: snap.reserved.p1_error_codes.length,
-    reserved_c4_tools: snap.reserved.c4_tool_placeholders.length
+    reserved_c4_tools: snap.reserved.c4_tool_placeholders.length,
+    reserved_p3_tools: (snap.reserved.p3_tool_placeholders || []).length,
+    reserved_p4_tools: (snap.reserved.p4_tool_placeholders || []).length
   }));
 }
 
@@ -108,7 +110,7 @@ function check() {
   if (manifestProblems.length) res.problems.push(...manifestProblems);
   res.ok = res.problems.length === 0;
   if (flag('--json')) console.log(JSON.stringify(res, null, 2));
-  else if (res.ok) console.log(`G7 PASS · tools=${Object.keys(actual.tools).length} · reserved=${actual.reserved.p1_error_codes.length}+${actual.reserved.c4_tool_placeholders.length} · snapshot=${path.relative(process.cwd(), SNAPSHOT_PATH)}`);
+  else if (res.ok) console.log(`G7 PASS · tools=${Object.keys(actual.tools).length} · reserved=${actual.reserved.p1_error_codes.length}+${actual.reserved.c4_tool_placeholders.length}+${(actual.reserved.p3_tool_placeholders || []).length}+${(actual.reserved.p4_tool_placeholders || []).length}（P1码+C4+P3+P4） · snapshot=${path.relative(process.cwd(), SNAPSHOT_PATH)}`);
   else {
     console.error('G7 FAIL · 契约快照与实现不一致（只增不改；变更须签字）：');
     for (const p of res.problems) console.error(`  - [${p.kind}] ${p.tool || p.detail}${p.tool ? `：${p.detail}` : ''}`);

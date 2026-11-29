@@ -49,6 +49,97 @@
         ],
         "note": "M2：关闭会话并落终态回执"
       }
+    ],
+    "p3_tool_placeholders": [
+      {
+        "name": "settle_run",
+        "status": "reserved",
+        "point": "P3",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "description": "要结算收口的 run（task:<id> 或 caller:<name>）"
+            },
+            "state": {
+              "type": "string",
+              "description": "可选。run 的最终状态（缺省 CLOSED）"
+            },
+            "note": {
+              "type": "string",
+              "description": "可选。结算备注（落 settle:close 行）"
+            }
+          },
+          "required": [
+            "run_id"
+          ]
+        },
+        "note": "M4 扩展位：结算 5 步序收口（open→authorize→halt→adjudicate→close），实作见 core/governance-p34.mjs"
+      },
+      {
+        "name": "read_settlement",
+        "status": "reserved",
+        "point": "P3",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "description": "要读取算单的 run"
+            }
+          },
+          "required": [
+            "run_id"
+          ]
+        },
+        "note": "M4 扩展位：读结算单（5 步序投影 + 计费合计 + order_ok）"
+      }
+    ],
+    "p4_tool_placeholders": [
+      {
+        "name": "reserve_budget",
+        "status": "reserved",
+        "point": "P4",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string"
+            },
+            "units": {
+              "type": "number",
+              "description": "要预留的额度（0 起）"
+            },
+            "purpose": {
+              "type": "string",
+              "description": "可选。用途标签（缺省 call）"
+            }
+          },
+          "required": [
+            "run_id",
+            "units"
+          ]
+        },
+        "note": "M4 扩展位：先预留后提交（并发下不看陈旧余额），enforce 下余额不足直接 hardstop"
+      },
+      {
+        "name": "read_budget",
+        "status": "reserved",
+        "point": "P4",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ]
+        },
+        "note": "M4 扩展位：读对账单（limit/spent/held/available/state + 终态 HALTED 原因）"
+      }
     ]
   },
   "tools": {

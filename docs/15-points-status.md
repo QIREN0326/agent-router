@@ -12,14 +12,14 @@
 | C5 | CrewVela | skill（+ 静态检查 tool） | M1 | ✅ 已落地 | `core/dispatch-contract.mjs`, `alma/skills/dispatch-contract/**` | `core/test-dispatch-contract.mjs`（4 例：渲染/缺槽拒发/三类缺陷/模板漂移） | G1/G8 |
 | P1 | Paperclip | tool + skill | M2 | ✅ 已落地 | `core/admission.mjs`, `alma/skills/admission-policy/SKILL.md` | `core/test-admission.mjs`（15 码表驱动全覆盖 + 判定顺序 + legacy 旁路 + 双锁竞争/幂等/过期回收） | G1/G8 |
 | P2 | Paperclip | skill + tool | M3 | ✅ 已落地（四层公平序=自建，对拍差异白名单=0） | `core/wakeup.mjs`, `alma/skills/scheduling/SKILL.md` | `core/test-wakeup.mjs`（三态矩阵 + 延迟到期 + coalesce 合账 + 四层公平序列 + 幂等键） | G1/G8 |
-| P3 | Paperclip | 执行器 + tool | M4（不可裁） | ⬜ 待落地 | — | — | — |
-| P4 | Paperclip | 执行器 + tool | M4（不可裁） | ⬜ 待落地 | — | — | — |
-| P5 | Paperclip | tool | M4（可裁） | ⬜ 待落地 | — | — | — |
-| C1 | CrewVela | 执行器 + skill | M3 | ✅ 已落地（挂 router.mjs 侧，M4 随瘦身迁移） | `core/lease.mjs`, `alma/skills/scheduling/SKILL.md` | `core/test-lease.mjs`（生命周期/幂等防双派/stop_unverified 禁重试/fail-safe off） | G1/G8 |
-| C3 | CrewVela | 执行器 + skill | M4（可裁） | ⬜ 待落地（哈希槽已预留） | C5 模板 `previous_delivery_hash` | — | — |
+| P3 | Paperclip | 执行器 + tool | M4（不可裁） | ✅ 已落地（**选项 A：就地复用 governance Ledger**；tool 形状在 reserved 扩展位，未转正） | `core/governance.mjs#Ledger`（复用）+ `core/governance-p34.mjs#P3SettlementLedger`（5 步序投影）+ `core/tool-contract.mjs#P3_TOOL_PLACEHOLDERS` | `core/test-governance-p34.mjs`（5 步序归类/结算单/中断-裁决-闭账/映射自检） | G1/G7/G8 |
+| P4 | Paperclip | 执行器 + tool | M4（不可裁） | ✅ 已落地（**选项 A：BudgetBook + reservation/guard**；monitor 默认，enforce 硬停） | `core/governance.mjs#BudgetBook/#ToolGateway`（复用）+ `core/governance-p34.mjs#P4BudgetHardstop` + `core/tool-contract.mjs#P4_TOOL_PLACEHOLDERS` | `core/test-governance-p34.mjs`（预留-提交-释放/hardstop 两档/∞ 预算/映射） | G1/G7/G8 |
+| P5 | Paperclip | tool | M4（可裁） | ⬇️ **降级**（skill 规则 + 手工验收；完整实作留 M5+） | `alma/skills/watchdog-liveness/SKILL.md`（复用 `core/lease.mjs` + `InterruptController`） | 手工验收四项（`docs/deployment-checklist.md` §3-P5） | G3 |
+| C1 | CrewVela | 执行器 + skill | M3 | ✅ 已落地（M4 随派发面迁移到原生执行器侧 `core/sched-native.mjs`） | `core/lease.mjs`, `alma/skills/scheduling/SKILL.md` | `core/test-lease.mjs`（生命周期/幂等防双派/stop_unverified 禁重试/fail-safe off） | G1/G8 |
+| C3 | CrewVela | 执行器 + skill | M4（可裁） | ⬇️ **降级**（skill 规则 + 手工验收；宿主自动执行留 M5+） | `alma/skills/host-acceptance-gate/SKILL.md`（哈希槽沿用 C5 `previous_delivery_hash`，实作复用 `core/verified-loop.mjs`） | 手工验收四项（`docs/deployment-checklist.md` §3-C3） | G3 |
 | C4 | CrewVela | MCP + 执行器 | M2 | ✅ 已落地 | `core/session-tools.mjs`, `lib/board-server.mjs`（直连形态） | `core/test-session-tools.mjs`（三级回执/单例/幂等）+ `core/test-mcp-direct.mjs`（stdio e2e 双进程全链） | G1/G8 |
 | R4 | Ruflo | tool | M2 | ✅ 已落地（contest/HLC 逻辑 M3+ 补，字段已预留） | `core/claims9.mjs` | `core/test-claims9.mjs`（9 态转移图 + 非法拒绝 + 宽限 10min 两例 + 75% 保护 + contest 阻断 + HLC 单调） | G1/G8 |
-| R5 | Ruflo | tool + skill + 执行器 | M4（可裁） | ⬜ 待落地 | — | — | — |
+| R5 | Ruflo | tool + skill + 执行器 | M4（可裁） | ⬇️ **降级**（skill 规则 + 手工验收；LEVELS/ladderWindow 留 M5+） | `alma/skills/budget-ladder/SKILL.md`（复用 `BudgetBook.topUp` + `scripts/r5_seal_probe.mjs`） | 手工验收四项（`docs/deployment-checklist.md` §3-R5，含阶梯演练四步实测） | G3 |
 
 ## M1 附带的基建（不属 15 点，但 M1 范围）
 
@@ -32,6 +32,10 @@
 | Alma 侧资产镜像（D14） | ✅（M1 建，M6 终） | `alma/skills/**`, `alma/mcp/board-tools.manifest.json` |
 | CI 门一键跑（轨 B） | ✅ | `scripts/gates.mjs`, `docs/ci-gates.md` |
 | herdr 席位退役（零 Hermes 解线） | ✅ M1 解线；模块删除待 M4（需基线重冻签字） | `docs/herdr-retirement.md`, `core/test-herdr-retirement.mjs` |
+| 派发面双轨闸（M4） | ✅ 默认原生；`ROUTER_SCHED=legacy` 回旧 | `core/dispatch.mjs`, `core/sched-native.mjs`, `core/recover.mjs` |
+| 退役清单冻结 + 引用图门（M4） | ✅ 8 目标两档 wave；死链=0 | `docs/retirement/m4-retirement.json`, `scripts/retirement-scan.mjs`, `docs/m4-retirement.md` |
+| governance ↔ 15 点映射（M4 选项 A） | ✅ 可测断言 | `core/governance-p34.mjs#GOVERNANCE_POINT_MAP`, `docs/adr/adr-p3p4-governance-reuse.md` |
+| 降级登记 + 手工验收（M4） | ✅ P5/C3/R5 | `docs/deployment-checklist.md` |
 
 ## 逐阶勾选纪律
 
