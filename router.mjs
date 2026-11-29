@@ -28,6 +28,7 @@ import { recoverInterrupted } from './core/main-agent-loop.mjs';
 import { createL2Wireup } from './core/l2-wireup.mjs';
 import { WakeQueue } from './core/concurrency.mjs';
 import { Workspace } from './core/workspace.mjs';
+import { attachShadow, shadowDir } from './core/state-store.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { runClaude } from './lib/claude.mjs';
 import { runZcode } from './lib/zcode.mjs';
@@ -35,9 +36,7 @@ import { runDevin } from './lib/devin.mjs';
 import { runCodex } from './lib/codex.mjs';
 import { runOpencode } from './lib/opencode.mjs';
 import { runAntigravity } from './lib/antigravity.mjs';
-import { runHerdr, admitHerdrTask } from './lib/herdr.mjs';
 import { runCindy } from './lib/cindy.mjs';
-import { releasePaneLease } from './core/pane-lease.mjs';
 import { runDsh } from './lib/dsh.mjs';
 import { boardMcpEntry, setBoardEndpoint } from './lib/spawn-util.mjs';
 import { MainSession } from './lib/claude-main.mjs';
@@ -120,8 +119,6 @@ const RUNNERS = {
   codex: { run: runCodex, label: 'Codex CLI', resumable: true },
   opencode: { run: runOpencode, label: 'OpenCode', resumable: true },
   antigravity: { run: runAntigravity, label: 'Antigravity', resumable: false },
-  // B-P0a：herdr 席位。Router 持 pane 租约 + 单写者门，派发后只认磁盘结果文件首行 verdict。
-  herdr: { run: opts => runHerdr({ ...opts, herdrExe: CFG.herdr?.exe }), label: 'herdr', resumable: false },
   // B-P1b：cindy-headless 席位（一次性、不可恢复；结果唯一真源 <outDir>/result.json）
   cindy: { run: opts => runCindy({ ...opts, bin: CFG.cindy?.bin, profile: CFG.cindy?.profile, node: CFG.cindy?.node }), label: 'cindy-headless', resumable: false },
   // DeepSeek Harness（science-harness 仓库）：headless profile 一次性任务；模型由 harness 配置决定
@@ -178,6 +175,9 @@ const oneLine = (s, n = 160) => String(s ?? '').replace(/\s+/g, ' ').trim().slic
 
 // ---------- 运行状态 ----------
 const board = new Board(path.join(runDir, 'board.json'));
+// M1 影子双写骨架：默认关闭（Board 仍是唯一真源，影子只写不读）；ROUTER_STATE_SHADOW=1 才落 JSONL。
+const shadow = attachShadow(board, { dir: shadowDir(process.env, runDir) });
+if (shadow.attached) log(C.dim(`[shadow] 影子双写已开（只写不读）：${shadow.file}`));
 // R-01 后端门：默认 pg（新 ticket/事件/Span 落 PG）；memory = 逃生门（与切换前一致）
 let BACKEND_MODE;
 try { BACKEND_MODE = backendMode(); }
@@ -214,7 +214,7 @@ function pushEvent(text) {
 }
 
 // ---------- 子代理执行 ----------
-async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resumeSessionId, resultFile = null, pane = null, lease = null }) {
+async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resumeSessionId }) {
   const name = `${taskRef.replace(/[^\w.-]/g, '_')}-${agentName}`;
   const thread = createThreadWriter(path.join(runDir, 'threads', `${name}.jsonl`));
   thread.add('user', { text: prompt });
@@ -226,7 +226,7 @@ async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resum
       timeoutMs: args.timeout > 0 ? args.timeout * 1000 : 0,
       onText: t => { textOut += t; },
       onChild, threadPath: thread.path, resumeSessionId,
-      resultFile, pane, lease, ticket: taskRef
+      ticket: taskRef
     });
     fs.writeFileSync(path.join(logDir, `${name}.log`), textOut || '(无文本输出)', 'utf8');
     log(C.dim(`[${stamp()}] ■ ${taskRef} (${agentName}) 会话结束，用时 ${Math.round((Date.now() - started) / 1000)}s`));
@@ -238,34 +238,8 @@ async function runAgentSession({ agentName, prompt, cwd, taskRef, onChild, resum
   }
 }
 
-/** 派发准入（B-P0a）：herdr 任务在准备工作区/派发前先过单写者门并拿 pane 租约。
- *  失败 = 任务立即 failed，且不触碰 pane（不写 prompt、不建 worktree）。 */
-async function runTask(task, agentName, ctx) {
-  let admission = null;
-  if (agentName === 'herdr') {
-    admission = await admitHerdrTask({
-      target: CFG.herdr?.pane || process.env.ROUTER_HERDR_PANE || CFG.herdr?.paneHint || 'herdr',
-      allowFocused: CFG.herdr?.allowFocused === true || process.env.ROUTER_HERDR_ALLOW_FOCUSED === '1',
-      ticket: task.id,
-      herdrExe: CFG.herdr?.exe,
-      cwd: args.repo
-    });
-    if (!admission.ok) {
-      board.updateTask(task.id, { status: 'failed', result: `dispatch blocked (herdr admission): ${admission.error}`, followup: null });
-      pushEvent(`[事件] 任务 ${task.id}「${task.title}」（herdr）被单写者门拒收：${admission.error}`);
-      return;
-    }
-    log(C.dim(`[${stamp()}] ⛨ ${task.id} herdr 准入通过：pane=${admission.pane.paneId}（ticket 租约已取）`));
-  }
-  try {
-    return await runTaskInner(task, agentName, ctx, admission);
-  } finally {
-    if (admission?.lease) releasePaneLease(admission.lease);
-  }
-}
-
 /** 执行一个任务（或一次续派）：准备工作区 → 跑会话 → 收割 → 通知主代理 */
-async function runTaskInner(task, agentName, { followup, round, handle }, admission = null) {
+async function runTask(task, agentName, { followup, round, handle }) {
   let env;
   try { env = workspace.prepare(task, { round }); }
   catch (e) {
@@ -293,19 +267,10 @@ async function runTaskInner(task, agentName, { followup, round, handle }, admiss
       return;
     }
   }
-  // herdr 席位：结果文件按 ticket+轮次隔离；派单前建目录，收割只读首行 verdict
-  let resultFile = null;
-  if (agentName === 'herdr') {
-    resultFile = path.join(runDir, 'herdr-results', `${task.id}-r${round}.txt`);
-    fs.mkdirSync(path.dirname(resultFile), { recursive: true });
-  }
   const res = await runAgentSession({
     agentName, prompt, cwd: env.cwd, taskRef: task.id,
     onChild: child => handle.attach(child),
-    resumeSessionId: resume ? task.last_session_id : null,
-    resultFile,
-    pane: admission?.pane || null,
-    lease: admission?.lease || null
+    resumeSessionId: resume ? task.last_session_id : null
   });
 
   const latest = board.task(task.id);
@@ -329,11 +294,8 @@ async function runTaskInner(task, agentName, { followup, round, handle }, admiss
 }
 
 // 各 agent 的并发上限：router.config.json 的 maxConcurrent 可单独限制某家；缺省不限。
-// herdr 缺省 1（单 pane 单写者；pane 租约在 runTask 准入处二次兜底）。
 const concurrency = Object.fromEntries(agentNames.map(n => [n,
-  n === 'herdr'
-    ? (CFG.herdr?.maxConcurrent ?? 1)
-    : ((isChatModel(n) ? CFG.llm[n] : CFG[n])?.maxConcurrent ?? Infinity)
+  ((isChatModel(n) ? CFG.llm[n] : CFG[n])?.maxConcurrent ?? Infinity)
 ]));
 const capLabel = v => Number.isFinite(v) ? v : '∞';
 const scheduler = new Scheduler({ board, agents: agentNames, concurrency, run: runTask });
