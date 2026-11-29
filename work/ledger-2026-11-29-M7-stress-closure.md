@@ -27,7 +27,7 @@
 | 3 | full 复跑 | PASS | 0 | 18 | 6 | [] | false/memory |
 
 - 量级（full 加压级）：双写 300 任务/1200 ops；影子 20,000 事件/60,001 records failures=0；readiness board 1,200 **parity diffs=0**；wakeup 50,000 enqueues/2,000 issues 公平序完整（firstRound=2,000）；lease 50,000 cycles 单赢家（winners=1/rejected=3）幂等拦；并发 2,000 任务×16 workers **doubleClaims=0**/auditOk；派发 400 任务×50 链×链长 8×roster 8×上限 2 双读模式 **peakPerAgent=2=上限**/peakGlobal=16。
-- 稳定性：轮 2 vs 轮 3 加压级 wallMs ±25% 内，无数量级漂移，18/18 ×2 判定一致。
+- 稳定性：轮 2 vs 轮 3 加压级 wallMs 同量级（个别子秒级阶段绝对差<100ms），无数量级漂移，18/18 ×2 判定一致。
 - 隔离红线自证：3 轮 guardViolations=[]；守卫三路径拦截+反向对照全命中；3931/PG 段黑名单硬编码不可 CLI 覆盖；HOME/TMP/shadow 全隔离；secrets 零接触。
 
 ## 3. 流程闭环

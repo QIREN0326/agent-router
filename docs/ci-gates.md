@@ -99,6 +99,24 @@
 > prod `/health.head` 仍为 `35581e8`、`backend=pg`、watchdog `misses=0`，且 M6 未改任何运行路径代码（只改 `docs/` + 门禁脚本 + 单测）。
 > 这条耦合与 `recheck-m5.sh` 的 #2/#3/#13 同源（脚本用**当前 git HEAD** 当判据），已在 `work/ledger-2026-11-29-M6.md` §5 如实登记。
 
+## 门 × 阶（M7 行 · 压测收口）
+
+| 门 | M7 要求 | 状态 |
+|---|---|---|
+| G1 | ● | 绿（**365 / 361 / 0 / 4**；M7 压测件为独立套件 `scripts/stress-newchain.mjs`，不进 `node --test` 单元面：压测三轮 fail=0 + Evaluator 独立复跑双档 fail=0 = **5/5**） |
+| G2 | ● | **红，属已知冻结耦合（同 M6）**：`VERSION`=40e9f9e（prod `/health.head_source` 运行时真相源）!= HEAD=c1d2d99 → 时间戳式红；M7 授权内「`VERSION` 不动 / 零触 prod」⇒ 不可在 M7 内消红。**消红路径沿 M6 行**：下一 prod 窗口由 Operator 重启（`ROUTER_EXE_HEAD` 启动时冻结，见 `docs/deployment-checklist.md` §1.1）或 F3 签字合 main 后成组写 `VERSION` |
+| G3 | ● | 绿（NOTICE 16 条目；ruvocal=0；三仓 pin 未漂） |
+| G4 | ● | 绿（`verdict=PASS p2p=322 f2p=1`；M7 新增压测用例未并入旧冻结基线，扩基线须双签） |
+| G5 | ● | 绿（提交后复核 + 推 `qr/feat/alma-native`；`qr/main...HEAD=0 N` = 未合 main，等 F3 成组口径） |
+| G6 | ● | 绿（只读：`pid 77420 alive · /health 200 head=40e9f9e backend=pg pg=5434 · watchdog misses=0`；M7 全程零重启、零重指） |
+| G7 | ● | 绿（tools 快照未动，diff=0；`reserved=15+3+2+2` 不变） |
+| G8 | ● | 绿（15 文件专项 + sched-compare 对拍差异=0 + 退役清单门 8 目标/死链=0 + 回滚总表门 18 行与代码一致） |
+
+> M7 门禁总态：**7/8 门绿，唯一红 = G2 冻结耦合，非新破口**（Evaluator 独立复验 §6 独立实测同口径）。
+> M7 的 G2 红与 M6 行**同源**：`VERSION` 冻结在 main 封版 sha `40e9f9e`，HEAD 前进到 M7 提交（`c1d2d99`），属「时间戳式」红，不是版本双源、不是 prod 异常：
+> prod `/health.head` 仍为 `40e9f9e`、`backend=pg`、watchdog `misses=0`；M7 改动面为 `core/readiness.mjs` 性能 + 隔离压测套件，**版本面（`VERSION` / `scripts/sync-version.mjs`）零改动**。
+> 如实登记见 `work/ledger-2026-11-29-M7-stress-closure.md` 与 Alma 工作区 `work/ledger-2026-11-29-M7-evaluator-reverify-r2.md` §6/§7。
+
 ## 为什么 G2 在 M1 记「红 + 原因」而不是硬改绿
 
 `VERSION` 是本机 prod 进程的 head 真相源（`/health.head_source = file:...\VERSION`）。
